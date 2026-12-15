@@ -4,6 +4,7 @@
   "dependencies": [],
   "documentation": "https://github.com/ChrisAllen1982/family/",
   "domain": "family",
+  "issue_tracker": "https://github.com/ChrisAllen1982/family/issues",
   "iot_class": "assumed_state",
   "name": "Family",
   "requirements": [],

@@ -1,0 +1,36 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configure family relationships",
+        "data": {
+          "person": "Person",
+          "children": "Children",
+          "pets": "Pets"
+        }
+      }
+    },
+    "error": {
+      "invalid_person": "Select an existing person entity.",
+      "self_reference": "A person cannot be their own child or pet."
+    },
+    "abort": {
+      "already_configured": "This person already has a Family configuration."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Edit family relationships",
+        "data": {
+          "children": "Children",
+          "pets": "Pets"
+        }
+      }
+    },
+    "error": {
+      "invalid_person": "Select an existing person entity.",
+      "self_reference": "A person cannot be their own child or pet."
+    }
+  }
+}
