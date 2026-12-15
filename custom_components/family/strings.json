@@ -18,6 +18,33 @@
       "already_configured": "This person already has a Family configuration."
     }
   },
+  "services": {
+    "get_parents": {
+      "name": "Get parents",
+      "description": "Get the direct parents of a person.",
+      "fields": {
+        "entity_id": {
+          "name": "Person",
+          "description": "The person whose parents should be returned."
+        }
+      }
+    },
+    "get_owners": {
+      "name": "Get owners",
+      "description": "Get a pet's owners and their ancestors.",
+      "fields": {
+        "entity_id": {
+          "name": "Pet",
+          "description": "The person entity representing the pet."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "person_not_found": {
+      "message": "Person entity {entity_id} does not exist."
+    }
+  },
   "options": {
     "step": {
       "init": {
