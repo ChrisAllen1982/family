@@ -1,0 +1,204 @@
+"""Family entities mirroring Home Assistant person entities."""
+
+import asyncio
+import math
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import (
+    ATTR_LATITUDE,
+    ATTR_LONGITUDE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import Event, HomeAssistant, State, callback
+from homeassistant.helpers import entity_platform, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import AddEntitiesCallback, EntityPlatform
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.util import location
+
+from .const import (
+    CONF_TOGETHER_DISTANCE,
+    DATA_MEMBERS,
+    DOMAIN,
+    SIGNAL_DISTANCE_UPDATED,
+    SIGNAL_MEMBERS_UPDATED,
+)
+
+UNIQUE_ID_PREFIX = "member:"
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    """Set up family entities for all specified members."""
+    manager = FamilyManager(hass, entry, entity_platform.async_get_current_platform())
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_MEMBERS_UPDATED, manager.schedule_update)
+    )
+    await manager.async_update()
+
+
+class FamilyManager:
+    """Keep family entities in sync with specified members."""
+
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, platform: EntityPlatform
+    ) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.platform = platform
+        self._members: set[str] = set()
+        self._lock = asyncio.Lock()
+
+    @callback
+    def schedule_update(self) -> None:
+        """Schedule reconciliation after membership changes."""
+        self.entry.async_create_task(
+            self.hass, self.async_update(), "Update family members"
+        )
+
+    async def async_update(self) -> None:
+        """Add and remove entities to match the current family members."""
+        async with self._lock:
+            members: set[str] = set()
+            for entry_members in self.hass.data[DOMAIN][DATA_MEMBERS].values():
+                members.update(entry_members)
+            desired_ids = {f"{UNIQUE_ID_PREFIX}{member}" for member in members}
+            registry = er.async_get(self.hass)
+            for registered in er.async_entries_for_config_entry(
+                registry, self.entry.entry_id
+            ):
+                if (
+                    registered.domain == DOMAIN
+                    and registered.platform == DOMAIN
+                    and registered.unique_id.startswith(UNIQUE_ID_PREFIX)
+                    and registered.unique_id not in desired_ids
+                ):
+                    entity = self.platform.entities.get(registered.entity_id)
+                    registry.async_remove(registered.entity_id)
+                    if entity is not None:
+                        await entity.async_remove(force_remove=True)
+            new_members = members - self._members
+            if new_members:
+                await self.platform.async_add_entities(
+                    [FamilyMember(self.hass, member, members) for member in sorted(new_members)]
+                )
+            for member in self._members & members:
+                entity_id = registry.async_get_entity_id(
+                    DOMAIN, DOMAIN, f"{UNIQUE_ID_PREFIX}{member}"
+                )
+                if entity_id and isinstance(
+                    entity := self.platform.entities.get(entity_id), FamilyMember
+                ):
+                    entity.update_members(members)
+            self._members = members
+
+
+def _coordinates(state: State | None) -> tuple[float, float] | None:
+    """Return valid coordinates for an available person."""
+    if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        return None
+    latitude = state.attributes.get(ATTR_LATITUDE)
+    longitude = state.attributes.get(ATTR_LONGITUDE)
+    if (
+        isinstance(latitude, bool)
+        or isinstance(longitude, bool)
+        or not isinstance(latitude, (int, float))
+        or not isinstance(longitude, (int, float))
+        or not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+        or not -90 <= latitude <= 90
+        or not -180 <= longitude <= 180
+    ):
+        return None
+    return latitude, longitude
+
+
+class FamilyMember(Entity):
+    """Mirror a person and expose their nearby family members."""
+
+    _attr_should_poll = False
+
+    def __init__(self, hass: HomeAssistant, member: str, members: set[str]) -> None:
+        """Initialize a family member."""
+        self._member = member
+        self._members = set(members)
+        self._unsub_locations = None
+        state = hass.states.get(member)
+        self._attr_name = state.name if state else member
+        self._attr_unique_id = f"{UNIQUE_ID_PREFIX}{member}"
+        self.entity_id = f"{DOMAIN}.{member.split('.', 1)[1]}"
+
+    async def async_added_to_hass(self) -> None:
+        """Listen for source-person and shared distance changes."""
+        await super().async_added_to_hass()
+        self._subscribe_locations()
+        self.async_on_remove(self._unsubscribe_locations)
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_DISTANCE_UPDATED, self._distance_changed
+            )
+        )
+        self._update_state()
+
+    @callback
+    def _unsubscribe_locations(self) -> None:
+        if self._unsub_locations is not None:
+            self._unsub_locations()
+            self._unsub_locations = None
+
+    @callback
+    def _subscribe_locations(self) -> None:
+        self._unsubscribe_locations()
+        self._unsub_locations = async_track_state_change_event(
+            self.hass, self._members, self._location_changed
+        )
+
+    @callback
+    def update_members(self, members: set[str]) -> None:
+        """Update the set of members whose locations are observed."""
+        if self._members == members:
+            return
+        self._members = set(members)
+        self._subscribe_locations()
+        self._distance_changed()
+
+    @callback
+    def _location_changed(self, event: Event) -> None:
+        self._distance_changed()
+
+    @callback
+    def _distance_changed(self) -> None:
+        self._update_state()
+        self.async_write_ha_state()
+
+    @callback
+    def _update_state(self) -> None:
+        source = self.hass.states.get(self._member)
+        origin = _coordinates(source)
+        threshold = self.hass.data[DOMAIN][CONF_TOGETHER_DISTANCE]
+        nearby: list[str] = []
+        unavailable: list[str] = []
+        for other in sorted(self._members - {self._member}):
+            coordinates = _coordinates(self.hass.states.get(other))
+            distance = (
+                location.distance(*origin, *coordinates) if origin and coordinates else None
+            )
+            if distance is None:
+                unavailable.append(other)
+            elif distance <= threshold:
+                nearby.append(other)
+        self._attr_available = source is not None and source.state != STATE_UNAVAILABLE
+        self._attr_state = source.state if source else STATE_UNAVAILABLE
+        attributes: dict[str, Any] = dict(source.attributes) if source else {}
+        attributes.update(
+            {
+                "nearby_family_members": nearby if origin is not None else None,
+                "unavailable_family_members": unavailable,
+                CONF_TOGETHER_DISTANCE: threshold,
+            }
+        )
+        self._attr_extra_state_attributes = attributes

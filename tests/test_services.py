@@ -1,11 +1,17 @@
 """Test family relationship actions."""
 
+from types import SimpleNamespace
+from unittest.mock import patch
+
 import pytest
 import voluptuous as vol
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_get_all_descriptions
+from homeassistant.helpers.script import Script
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -102,3 +108,53 @@ async def test_actions_validate_input_and_work_without_entries(hass):
             await hass.services.async_call(
                 DOMAIN, action, {}, blocking=True, return_response=True
             )
+
+
+async def test_action_tools_execute_script(hass):
+    """Run the same action and response sequence as the Actions tool."""
+    for entity_id in ("person.chris", "person.fudge"):
+        hass.states.async_set(entity_id, "home")
+    await _add_family(
+        hass,
+        "person.chris",
+        children=["person.grace", "person.harry", "person.ivy", "person.max"],
+        pets=["person.fudge"],
+    )
+    sequence = cv.SCRIPT_SCHEMA(
+        [
+            {
+                "action": "family.get_owners",
+                "data": {"entity_id": "person.fudge"},
+                "response_variable": "service_result",
+            },
+            {"stop": "done", "response_variable": "service_result"},
+        ]
+    )
+    result = await Script(hass, sequence, "Action tools", DOMAIN).async_run()
+    assert result is not None
+    assert result.service_response == {"owners": ["person.chris"]}
+
+
+async def test_invalid_entry_does_not_break_other_relationships(hass, caplog):
+    """A loaded legacy entry without a person does not break valid lookups."""
+    hass.states.async_set("person.fudge", "home")
+    entry = await _add_family(hass, "person.chris", pets=["person.fudge"])
+    invalid = SimpleNamespace(
+        entry_id="legacy", state=ConfigEntryState.LOADED, data={}, options={}
+    )
+    with patch.object(
+        hass.config_entries, "async_entries", return_value=[invalid, entry]
+    ):
+        assert await _call(hass, "get_owners", "person.fudge") == {
+            "owners": ["person.chris"]
+        }
+    assert "Skipping Family entry legacy" in caplog.text
+
+
+async def test_entry_without_person_fails_setup_with_clear_error(hass):
+    """Reject an invalid legacy entry before setting up the sensor."""
+    entry = MockConfigEntry(domain=DOMAIN, title="Family", data={})
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.error_reason_translation_key == "missing_configured_person"

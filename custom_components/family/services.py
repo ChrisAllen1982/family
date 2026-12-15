@@ -1,6 +1,7 @@
 """Actions for looking up family relationships."""
 
 from collections import defaultdict
+import logging
 
 import voluptuous as vol
 
@@ -16,9 +17,17 @@ from homeassistant.core import (
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .const import CONF_CHILDREN, CONF_PERSON, CONF_PETS, DOMAIN
+from .const import (
+    CONF_CHILDREN,
+    CONF_ENTRY_TYPE,
+    CONF_PERSON,
+    CONF_PETS,
+    DOMAIN,
+    ENTRY_TYPE_SETTINGS,
+)
 
 LOOKUP_SCHEMA = vol.Schema({vol.Required(ATTR_ENTITY_ID): cv.entity_domain("person")})
+_LOGGER = logging.getLogger(__name__)
 
 
 @callback
@@ -39,9 +48,18 @@ def async_setup_services(hass: HomeAssistant) -> None:
         parents: dict[str, set[str]] = defaultdict(set)
         owners: dict[str, set[str]] = defaultdict(set)
         for entry in hass.config_entries.async_entries(DOMAIN):
-            if entry.state is not ConfigEntryState.LOADED:
+            if (
+                entry.state is not ConfigEntryState.LOADED
+                or entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SETTINGS
+            ):
                 continue
-            person = entry.data[CONF_PERSON]
+            person = entry.data.get(CONF_PERSON)
+            if not person:
+                _LOGGER.warning(
+                    "Skipping Family entry %s because it has no configured person",
+                    entry.entry_id,
+                )
+                continue
             for child in entry.options.get(CONF_CHILDREN, []):
                 parents[child].add(person)
             for pet in entry.options.get(CONF_PETS, []):

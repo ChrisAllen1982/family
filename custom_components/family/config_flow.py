@@ -1,5 +1,6 @@
 """Configuration flow for family relationships."""
 
+import math
 from typing import Any
 
 import voluptuous as vol
@@ -8,7 +9,17 @@ from homeassistant import config_entries
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 
-from .const import CONF_CHILDREN, CONF_PERSON, CONF_PETS, DOMAIN
+from .const import (
+    CONF_CHILDREN,
+    CONF_ENTRY_TYPE,
+    CONF_NOTIFY_ENTITY,
+    CONF_PERSON,
+    CONF_PETS,
+    CONF_TOGETHER_DISTANCE,
+    DEFAULT_TOGETHER_DISTANCE,
+    DOMAIN,
+    ENTRY_TYPE_SETTINGS,
+)
 
 PERSON_SELECTOR = selector.EntitySelector(
     selector.EntitySelectorConfig(domain="person")
@@ -16,6 +27,17 @@ PERSON_SELECTOR = selector.EntitySelector(
 PEOPLE_SELECTOR = selector.EntitySelector(
     selector.EntitySelectorConfig(domain="person", multiple=True)
 )
+NOTIFY_SELECTOR = selector.EntitySelector(
+    selector.EntitySelectorConfig(domain="notify")
+)
+DISTANCE_SELECTOR = selector.NumberSelector(
+    selector.NumberSelectorConfig(
+        min=0, step="any", unit_of_measurement="m", mode=selector.NumberSelectorMode.BOX
+    )
+)
+
+
+DISTANCE_SCHEMA = vol.Schema({vol.Required(CONF_TOGETHER_DISTANCE): DISTANCE_SELECTOR})
 
 
 def _schema(include_person: bool) -> vol.Schema:
@@ -25,6 +47,7 @@ def _schema(include_person: bool) -> vol.Schema:
         fields[vol.Required(CONF_PERSON)] = PERSON_SELECTOR
     fields[vol.Optional(CONF_CHILDREN)] = PEOPLE_SELECTOR
     fields[vol.Optional(CONF_PETS)] = PEOPLE_SELECTOR
+    fields[vol.Optional(CONF_NOTIFY_ENTITY)] = NOTIFY_SELECTOR
     return vol.Schema(fields)
 
 
@@ -44,6 +67,11 @@ def _validate(
     for field in (CONF_CHILDREN, CONF_PETS):
         if person in values.get(field, []):
             return {field: "self_reference"}
+    notify_entity = values.get(CONF_NOTIFY_ENTITY)
+    if notify_entity and (
+        not notify_entity.startswith("notify.") or hass.states.get(notify_entity) is None
+    ):
+        return {CONF_NOTIFY_ENTITY: "invalid_notify_entity"}
     return {}
 
 
@@ -71,12 +99,25 @@ class FamilyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     options={
                         CONF_CHILDREN: user_input.get(CONF_CHILDREN, []),
                         CONF_PETS: user_input.get(CONF_PETS, []),
+                        CONF_NOTIFY_ENTITY: user_input.get(CONF_NOTIFY_ENTITY),
                     },
                 )
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(_schema(True), user_input),
             errors=errors,
+        )
+
+    async def async_step_integration_discovery(
+        self, discovery_info: dict[str, Any]
+    ) -> config_entries.ConfigFlowResult:
+        """Create default shared settings for existing and new installations."""
+        await self.async_set_unique_id(ENTRY_TYPE_SETTINGS)
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title="Family settings",
+            data={CONF_ENTRY_TYPE: ENTRY_TYPE_SETTINGS},
+            options={CONF_TOGETHER_DISTANCE: DEFAULT_TOGETHER_DISTANCE},
         )
 
     @staticmethod
@@ -88,13 +129,25 @@ class FamilyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return FamilyOptionsFlow()
 
 
-class FamilyOptionsFlow(config_entries.OptionsFlowWithReload):
+class FamilyOptionsFlow(config_entries.OptionsFlow):
     """Edit a person's family relationships."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
         """Update children and pets."""
+        if self.config_entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SETTINGS:
+            if user_input is not None and math.isfinite(user_input[CONF_TOGETHER_DISTANCE]):
+                return self.async_create_entry(title="", data=user_input)
+            return self.async_show_form(
+                step_id="init",
+                data_schema=self.add_suggested_values_to_schema(
+                    DISTANCE_SCHEMA,
+                    user_input if user_input is not None else self.config_entry.options,
+                ),
+                errors={CONF_TOGETHER_DISTANCE: "invalid_distance"} if user_input else {},
+            )
+
         errors = {}
         if user_input is not None:
             errors = _validate(
@@ -106,6 +159,7 @@ class FamilyOptionsFlow(config_entries.OptionsFlowWithReload):
                     data={
                         CONF_CHILDREN: user_input.get(CONF_CHILDREN, []),
                         CONF_PETS: user_input.get(CONF_PETS, []),
+                        CONF_NOTIFY_ENTITY: user_input.get(CONF_NOTIFY_ENTITY),
                     },
                 )
         return self.async_show_form(
