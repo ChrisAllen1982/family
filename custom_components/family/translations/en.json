@@ -7,6 +7,7 @@
           "person": "Person",
           "children": "Children",
           "pets": "Pets",
+          "calendars": "Calendars",
           "notify_entity": "Notification entity"
         }
       }
@@ -14,6 +15,7 @@
     "error": {
       "invalid_person": "Select an existing person entity.",
       "invalid_notify_entity": "Select an existing notification entity.",
+      "invalid_calendar": "Select existing calendar entities.",
       "invalid_distance": "Enter a finite distance.",
       "self_reference": "A person cannot be their own child or pet."
     },
@@ -112,6 +114,7 @@
         "data": {
           "children": "Children",
           "pets": "Pets",
+          "calendars": "Calendars",
           "notify_entity": "Notification entity",
           "together_distance": "Together distance (metres)"
         }
@@ -120,6 +123,7 @@
     "error": {
       "invalid_person": "Select an existing person entity.",
       "invalid_notify_entity": "Select an existing notification entity.",
+      "invalid_calendar": "Select existing calendar entities.",
       "invalid_distance": "Enter a finite distance.",
       "self_reference": "A person cannot be their own child or pet."
     }

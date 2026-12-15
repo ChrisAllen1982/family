@@ -20,6 +20,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import location
 
 from .const import (
+    CONF_CALENDARS,
     CONF_CHILDREN,
     CONF_PERSON,
     CONF_PETS,
@@ -206,6 +207,7 @@ class FamilyMember(Entity):
                         CONF_PERSON: self._member,
                         CONF_CHILDREN: list(entry.options.get(CONF_CHILDREN, [])),
                         CONF_PETS: list(entry.options.get(CONF_PETS, [])),
+                        CONF_CALENDARS: list(entry.options.get(CONF_CALENDARS, [])),
                     }
                 )
                 break

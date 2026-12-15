@@ -1,11 +1,118 @@
 """Test family relationship configuration."""
 
+import pytest
+
 from homeassistant import config_entries
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.family.const import CONF_CHILDREN, CONF_PERSON, CONF_PETS, DOMAIN
+from custom_components.family.const import (
+    CONF_CALENDARS,
+    CONF_CHILDREN,
+    CONF_NOTIFY_ENTITY,
+    CONF_PERSON,
+    CONF_PETS,
+    DOMAIN,
+)
+
+
+async def test_person_calendar_configuration(hass):
+    """Create, edit, reload, and clear a person's calendar associations."""
+    for entity_id, state in (
+        ("person.parent", "home"),
+        ("person.child", "home"),
+        ("calendar.home", "off"),
+        ("calendar.work", "off"),
+        ("notify.phone", "unknown"),
+    ):
+        hass.states.async_set(entity_id, state)
+
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"],
+        {
+            CONF_PERSON: "person.parent",
+            CONF_CHILDREN: ["person.child"],
+            CONF_CALENDARS: ["calendar.home", "calendar.work"],
+            CONF_NOTIFY_ENTITY: "notify.phone",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    await hass.async_block_till_done()
+    assert entry.options[CONF_CALENDARS] == ["calendar.home", "calendar.work"]
+    assert hass.states.get("family.parent").attributes[CONF_CALENDARS] == [
+        "calendar.home",
+        "calendar.work",
+    ]
+
+    options = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        options["flow_id"],
+        {
+            CONF_CHILDREN: ["person.child"],
+            CONF_CALENDARS: ["calendar.work"],
+            CONF_NOTIFY_ENTITY: "notify.phone",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert hass.states.get("family.parent").attributes[CONF_CALENDARS] == [
+        "calendar.work"
+    ]
+    assert entry.options[CONF_CHILDREN] == ["person.child"]
+    assert entry.options[CONF_NOTIFY_ENTITY] == "notify.phone"
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("family.parent").attributes[CONF_CALENDARS] == [
+        "calendar.work"
+    ]
+
+    options = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        options["flow_id"],
+        {CONF_CHILDREN: ["person.child"], CONF_NOTIFY_ENTITY: "notify.phone"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_CALENDARS] == []
+    assert hass.states.get("family.parent").attributes[CONF_CALENDARS] == []
+
+
+async def test_reject_invalid_calendars(hass):
+    """Reject missing entities and entities outside the calendar domain."""
+    hass.states.async_set("person.parent", "home")
+    hass.states.async_set("sensor.not_a_calendar", "on")
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"],
+        {CONF_PERSON: "person.parent", CONF_CALENDARS: ["calendar.missing"]},
+    )
+    assert result["errors"] == {CONF_CALENDARS: "invalid_calendar"}
+    with pytest.raises(InvalidData):
+        await hass.config_entries.flow.async_configure(
+            flow["flow_id"],
+            {CONF_PERSON: "person.parent", CONF_CALENDARS: ["sensor.not_a_calendar"]},
+        )
+
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {CONF_PERSON: "person.parent"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    await hass.async_block_till_done()
+    assert hass.states.get("family.parent").attributes[CONF_CALENDARS] == []
+    options = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        options["flow_id"], {CONF_CALENDARS: ["calendar.missing"]}
+    )
+    assert result["errors"] == {CONF_CALENDARS: "invalid_calendar"}
+    assert entry.options[CONF_CALENDARS] == []
 
 
 async def test_create_edit_and_reload_relationships(hass):

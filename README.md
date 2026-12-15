@@ -19,6 +19,12 @@ directional and do not modify the native Person configuration. If an entity ID
 changes, update the affected Family configuration; recreate the entry if the
 configured person's own ID changes.
 
+Optionally select one or more existing `calendar` entities for each person's
+Family entry. The associated entity IDs appear in the `calendars` attribute of
+their `family` entity. Use **Configure** to change or clear the selection;
+people referenced only as children or pets need their own entry to associate
+calendars. Family does not modify calendars or combine their events.
+
 The former `sensor.<name>_family` entities are removed. Update any automations
 or templates using them to use the corresponding `family.<name>` attributes.
 

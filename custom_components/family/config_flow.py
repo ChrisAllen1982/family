@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_CALENDARS,
     CONF_CHILDREN,
     CONF_ENTRY_TYPE,
     CONF_NOTIFY_ENTITY,
@@ -26,6 +27,9 @@ PERSON_SELECTOR = selector.EntitySelector(
 )
 PEOPLE_SELECTOR = selector.EntitySelector(
     selector.EntitySelectorConfig(domain="person", multiple=True)
+)
+CALENDARS_SELECTOR = selector.EntitySelector(
+    selector.EntitySelectorConfig(domain="calendar", multiple=True)
 )
 NOTIFY_SELECTOR = selector.EntitySelector(
     selector.EntitySelectorConfig(domain="notify")
@@ -47,6 +51,7 @@ def _schema(include_person: bool) -> vol.Schema:
         fields[vol.Required(CONF_PERSON)] = PERSON_SELECTOR
     fields[vol.Optional(CONF_CHILDREN)] = PEOPLE_SELECTOR
     fields[vol.Optional(CONF_PETS)] = PEOPLE_SELECTOR
+    fields[vol.Optional(CONF_CALENDARS)] = CALENDARS_SELECTOR
     fields[vol.Optional(CONF_NOTIFY_ENTITY)] = NOTIFY_SELECTOR
     return vol.Schema(fields)
 
@@ -67,6 +72,11 @@ def _validate(
     for field in (CONF_CHILDREN, CONF_PETS):
         if person in values.get(field, []):
             return {field: "self_reference"}
+    if any(
+        not entity_id.startswith("calendar.") or hass.states.get(entity_id) is None
+        for entity_id in values.get(CONF_CALENDARS, [])
+    ):
+        return {CONF_CALENDARS: "invalid_calendar"}
     notify_entity = values.get(CONF_NOTIFY_ENTITY)
     if notify_entity and (
         not notify_entity.startswith("notify.") or hass.states.get(notify_entity) is None
@@ -99,6 +109,7 @@ class FamilyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     options={
                         CONF_CHILDREN: user_input.get(CONF_CHILDREN, []),
                         CONF_PETS: user_input.get(CONF_PETS, []),
+                        CONF_CALENDARS: user_input.get(CONF_CALENDARS, []),
                         CONF_NOTIFY_ENTITY: user_input.get(CONF_NOTIFY_ENTITY),
                     },
                 )
@@ -159,6 +170,7 @@ class FamilyOptionsFlow(config_entries.OptionsFlow):
                     data={
                         CONF_CHILDREN: user_input.get(CONF_CHILDREN, []),
                         CONF_PETS: user_input.get(CONF_PETS, []),
+                        CONF_CALENDARS: user_input.get(CONF_CALENDARS, []),
                         CONF_NOTIFY_ENTITY: user_input.get(CONF_NOTIFY_ENTITY),
                     },
                 )
