@@ -13,3 +13,50 @@ get_owners:
       selector:
         entity:
           domain: person
+
+notify:
+  fields:
+    message:
+      required: true
+      selector:
+        text:
+          multiline: true
+    title:
+      selector:
+        text:
+    member:
+      selector:
+        entity:
+          domain: person
+
+notify_parents:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: person
+    message:
+      required: true
+      selector:
+        text:
+          multiline: true
+    title:
+      selector:
+        text:
+
+notify_owners:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: person
+    message:
+      required: true
+      selector:
+        text:
+          multiline: true
+    title:
+      selector:
+        text:

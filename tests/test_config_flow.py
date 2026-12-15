@@ -2,12 +2,14 @@
 
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.family.const import CONF_CHILDREN, CONF_PERSON, CONF_PETS, DOMAIN
 
 
 async def test_create_edit_and_reload_relationships(hass):
-    """Relationships are editable, persistent, and exposed by a sensor."""
+    """Relationships are editable, persistent, and exposed by a family entity."""
     for entity_id in ("person.parent", "person.child", "person.pet"):
         hass.states.async_set(entity_id, "home")
 
@@ -26,36 +28,124 @@ async def test_create_edit_and_reload_relationships(hass):
     entry = result["result"]
     await hass.async_block_till_done()
 
-    sensor = hass.states.get("sensor.parent_family")
-    assert sensor is not None
-    assert sensor.state == "2"
-    assert sensor.attributes[CONF_PERSON] == "person.parent"
-    assert sensor.attributes[CONF_CHILDREN] == ["person.child"]
-    assert sensor.attributes[CONF_PETS] == ["person.pet"]
+    member = hass.states.get("family.parent")
+    assert member is not None
+    assert member.state == "home"
+    assert member.attributes[CONF_PERSON] == "person.parent"
+    assert member.attributes[CONF_CHILDREN] == ["person.child"]
+    assert member.attributes[CONF_PETS] == ["person.pet"]
+    assert hass.states.get("sensor.parent_family") is None
 
     options = await hass.config_entries.options.async_init(entry.entry_id)
     invalid = await hass.config_entries.options.async_configure(
         options["flow_id"], {CONF_CHILDREN: ["person.parent"]}
     )
     assert invalid["errors"] == {CONF_CHILDREN: "self_reference"}
-    hass.states.async_remove("person.parent")
     options = await hass.config_entries.options.async_configure(
         options["flow_id"], {CONF_PETS: ["person.pet"]}
     )
     assert options["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    sensor = hass.states.get("sensor.parent_family")
-    assert sensor is not None
-    assert sensor.state == "1"
-    assert sensor.attributes[CONF_CHILDREN] == []
-    assert sensor.attributes[CONF_PETS] == ["person.pet"]
+    member = hass.states.get("family.parent")
+    assert member is not None
+    assert member.state == "home"
+    assert member.attributes[CONF_CHILDREN] == []
+    assert member.attributes[CONF_PETS] == ["person.pet"]
 
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    sensor = hass.states.get("sensor.parent_family")
-    assert sensor is not None
-    assert sensor.attributes[CONF_CHILDREN] == []
-    assert sensor.attributes[CONF_PETS] == ["person.pet"]
+    member = hass.states.get("family.parent")
+    assert member is not None
+    assert member.attributes[CONF_CHILDREN] == []
+    assert member.attributes[CONF_PETS] == ["person.pet"]
+
+
+async def test_remove_legacy_relationship_sensor(hass):
+    """Remove only the old sensor belonging to the configured entry."""
+    hass.states.async_set("person.parent", "home")
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="Parent", data={CONF_PERSON: "person.parent"}
+    )
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    old_sensor = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        entry.entry_id,
+        config_entry=entry,
+        suggested_object_id="parent_family",
+    )
+    other_sensor = registry.async_get_or_create(
+        "sensor", DOMAIN, "other", suggested_object_id="other_family"
+    )
+    disabled = MockConfigEntry(
+        domain=DOMAIN,
+        title="Disabled",
+        data={CONF_PERSON: "person.disabled"},
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+    )
+    disabled.add_to_hass(hass)
+    disabled_sensor = registry.async_get_or_create(
+        "sensor", DOMAIN, disabled.entry_id, config_entry=disabled
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get(old_sensor.entity_id) is None
+    assert registry.async_get(disabled_sensor.entity_id) is None
+    assert registry.async_get(other_sensor.entity_id) is not None
+    assert hass.states.get("family.parent") is not None
+
+
+async def test_relationship_updates_when_member_set_is_unchanged(hass):
+    """Changing a child to a pet still refreshes the relationship attributes."""
+    for entity_id in ("person.parent", "person.child"):
+        hass.states.async_set(entity_id, "home")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Parent",
+        data={CONF_PERSON: "person.parent"},
+        options={CONF_CHILDREN: ["person.child"]},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_PETS: ["person.child"]}
+    )
+    await hass.async_block_till_done()
+    member = hass.states.get("family.parent")
+    assert member.attributes[CONF_CHILDREN] == []
+    assert member.attributes[CONF_PETS] == ["person.child"]
+
+
+async def test_unloaded_entry_clears_relationship_attributes_on_linked_member(hass):
+    """Keep a linked member but remove relationships from its unloaded entry."""
+    for entity_id in ("person.parent", "person.child", "person.other"):
+        hass.states.async_set(entity_id, "home")
+    parent = MockConfigEntry(
+        domain=DOMAIN,
+        title="Parent",
+        data={CONF_PERSON: "person.parent"},
+        options={CONF_CHILDREN: ["person.child"]},
+    )
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        title="Other",
+        data={CONF_PERSON: "person.other"},
+        options={CONF_CHILDREN: ["person.parent"]},
+    )
+    parent.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(parent.entry_id)
+    other.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(other.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("family.parent").attributes[CONF_CHILDREN] == ["person.child"]
+    assert await hass.config_entries.async_unload(parent.entry_id)
+    await hass.async_block_till_done()
+    member = hass.states.get("family.parent")
+    assert member is not None
+    assert CONF_CHILDREN not in member.attributes
+    assert CONF_PERSON not in member.attributes
 
 
 async def test_reject_invalid_and_duplicate_relationships(hass):

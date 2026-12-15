@@ -41,6 +41,60 @@
           "description": "The person entity representing the pet."
         }
       }
+    },
+    "notify": {
+      "name": "Notify family",
+      "description": "Send a notification to family members.",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "The notification message."
+        },
+        "title": {
+          "name": "Title",
+          "description": "An optional notification title."
+        },
+        "member": {
+          "name": "Family member",
+          "description": "A configured person; omit to notify everyone with a destination."
+        }
+      }
+    },
+    "notify_parents": {
+      "name": "Notify parents",
+      "description": "Send a notification to a person's direct parents.",
+      "fields": {
+        "entity_id": {
+          "name": "Person",
+          "description": "The person whose parents should be notified."
+        },
+        "message": {
+          "name": "Message",
+          "description": "The notification message."
+        },
+        "title": {
+          "name": "Title",
+          "description": "An optional notification title."
+        }
+      }
+    },
+    "notify_owners": {
+      "name": "Notify owners",
+      "description": "Send a notification to a pet's owners and their ancestors.",
+      "fields": {
+        "entity_id": {
+          "name": "Pet",
+          "description": "The person entity representing the pet."
+        },
+        "message": {
+          "name": "Message",
+          "description": "The notification message."
+        },
+        "title": {
+          "name": "Title",
+          "description": "An optional notification title."
+        }
+      }
     }
   },
   "exceptions": {

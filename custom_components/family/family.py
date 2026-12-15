@@ -20,6 +20,9 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import location
 
 from .const import (
+    CONF_CHILDREN,
+    CONF_PERSON,
+    CONF_PETS,
     CONF_TOGETHER_DISTANCE,
     DATA_MEMBERS,
     DOMAIN,
@@ -160,10 +163,9 @@ class FamilyMember(Entity):
     @callback
     def update_members(self, members: set[str]) -> None:
         """Update the set of members whose locations are observed."""
-        if self._members == members:
-            return
-        self._members = set(members)
-        self._subscribe_locations()
+        if self._members != members:
+            self._members = set(members)
+            self._subscribe_locations()
         self._distance_changed()
 
     @callback
@@ -194,6 +196,19 @@ class FamilyMember(Entity):
         self._attr_available = source is not None and source.state != STATE_UNAVAILABLE
         self._attr_state = source.state if source else STATE_UNAVAILABLE
         attributes: dict[str, Any] = dict(source.attributes) if source else {}
+        for entry in self.hass.config_entries.async_entries(DOMAIN):
+            if (
+                entry.entry_id in self.hass.data[DOMAIN][DATA_MEMBERS]
+                and entry.data.get(CONF_PERSON) == self._member
+            ):
+                attributes.update(
+                    {
+                        CONF_PERSON: self._member,
+                        CONF_CHILDREN: list(entry.options.get(CONF_CHILDREN, [])),
+                        CONF_PETS: list(entry.options.get(CONF_PETS, [])),
+                    }
+                )
+                break
         attributes.update(
             {
                 "nearby_family_members": nearby if origin is not None else None,

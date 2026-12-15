@@ -3,10 +3,9 @@
 import logging
 
 from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry
-from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_component import EntityComponent
 
@@ -26,7 +25,6 @@ from .const import (
 from .notifications import async_register_person_action, async_setup_notifications
 from .services import async_setup_services
 
-PERSON_PLATFORMS = [Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,8 +39,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     }
     hass.data[DOMAIN]["component"].register_shutdown()
     for entry in hass.config_entries.async_entries(DOMAIN):
-        if entry.disabled_by is None and entry.data.get(CONF_PERSON):
-            _update_members(hass, entry)
+        if entry.data.get(CONF_PERSON):
+            _remove_legacy_sensor(hass, entry)
+            if entry.disabled_by is None:
+                _update_members(hass, entry)
     async_setup_services(hass)
     if not any(
         entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SETTINGS
@@ -54,6 +54,15 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             )
         )
     return True
+
+
+@callback
+def _remove_legacy_sensor(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the obsolete relationship sensor, including for disabled entries."""
+    registry = er.async_get(hass)
+    sensor_id = registry.async_get_entity_id("sensor", DOMAIN, entry.entry_id)
+    if sensor_id:
+        registry.async_remove(sensor_id)
 
 
 @callback
@@ -92,13 +101,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             translation_key="missing_configured_person",
         )
     remove_action = async_register_person_action(hass, entry)
-    try:
-        await hass.config_entries.async_forward_entry_setups(entry, PERSON_PLATFORMS)
-    except Exception:
-        remove_action()
-        raise
     entry.async_on_unload(remove_action)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    _remove_legacy_sensor(hass, entry)
     _update_members(hass, entry)
     return True
 
@@ -107,8 +112,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload global settings or a person's family relationships."""
     if entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SETTINGS:
         return await hass.data[DOMAIN]["component"].async_unload_entry(entry)
-    if not await hass.config_entries.async_unload_platforms(entry, PERSON_PLATFORMS):
-        return False
     hass.data[DOMAIN][DATA_MEMBERS].pop(entry.entry_id, None)
     async_dispatcher_send(hass, SIGNAL_MEMBERS_UPDATED)
     return True

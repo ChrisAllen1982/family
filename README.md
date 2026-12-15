@@ -12,11 +12,15 @@ existing person and select their children and pets, which must also be existing
 `person` entities. Add another Family entry for each person you want to configure.
 Use **Configure** on an entry to change or clear its relationships.
 
-Each entry creates a sensor whose state is the number of selected children and
-pets. Its `person`, `children`, and `pets` attributes contain entity IDs for use
-in templates and automations. These links are directional and do not modify the
-native Person configuration. If an entity ID changes, update the affected Family
-configuration; recreate the entry if the configured person's own ID changes.
+Each configured person's `family` entity has `person`, `children`, and `pets`
+attributes containing entity IDs for use in templates and automations. Its state
+mirrors the underlying person, not a relationship count. These links are
+directional and do not modify the native Person configuration. If an entity ID
+changes, update the affected Family configuration; recreate the entry if the
+configured person's own ID changes.
+
+The former `sensor.<name>_family` entities are removed. Update any automations
+or templates using them to use the corresponding `family.<name>` attributes.
 
 ## Nearby family
 
@@ -66,31 +70,51 @@ Optionally select an existing **notify entity** on each person's Family entry.
 Clear the field to remove it. Only people with their own Family entry can have
 a notification destination; linked children or pets need their own entry.
 
-Use `notify.family` to send to every loaded entry with a notification entity,
+Use `family.notify` to send to every loaded entry with a notification entity,
 or set `member` to a configured `person` entity to notify just that person.
 Each person also has an action named after their person entity, for example
-`notify.family_chris` for `person.chris`. Both actions accept `message` and an
+`family.notify_chris` for `person.chris`. Both actions accept `message` and an
 optional `title`, forwarded via `notify.send_message`.
 
 ```yaml
-- action: notify.family
+- action: family.notify
   data:
     message: "Dinner is ready"
-- action: notify.family
+- action: family.notify
   data:
     member: person.chris
     title: "Family"
     message: "Dinner is ready"
-- action: notify.family_chris
+- action: family.notify_chris
   data:
     message: "Dinner is ready"
+- action: family.notify_owners
+  data:
+    entity_id: person.fudge
+    title: "Pet update"
+    message: "Fudge is home"
+- action: family.notify_parents
+  data:
+    entity_id: person.harry
+    message: "Harry is home"
 ```
+
+`family.notify_parents` notifies direct parents; `family.notify_owners` notifies
+owners and their ancestors. Both use the same relationship lookups as the
+corresponding `get` actions, and accept a required `entity_id` and `message`
+and an optional `title`. Related people without notification destinations are
+skipped; if none have a destination, the action reports an error.
 
 Broadcasts skip people without destinations. If a destination is missing,
 unavailable, or fails, delivery is attempted for the other recipients and the
 action reports the failures. Selecting a person without a destination, or
 broadcasting when none are configured, reports an error. Action names must not
-conflict with existing notify actions.
+conflict with existing Family actions. If a person's ID would conflict with
+`family.notify_parents` or `family.notify_owners`, use `family.notify` with
+the `member` field instead.
+
+The former `notify.family` and `notify.family_<name>` actions have moved to
+`family.notify` and `family.notify_<name>`; update any automations using them.
 
 If a Family entry reports that it has no configured person, remove that invalid
 entry and add it again if needed. Other valid Family entries are unaffected.

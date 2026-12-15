@@ -8,7 +8,6 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import (
-    ConfigEntryError,
     HomeAssistantError,
     ServiceValidationError,
 )
@@ -32,10 +31,21 @@ _SCHEMA = vol.Schema(
 _PERSON_SCHEMA = vol.Schema(
     {vol.Required(_MESSAGE): cv.string, vol.Optional(_TITLE): cv.string}
 )
+_RELATIONSHIP_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_ENTITY_ID): cv.entity_domain("person"),
+        vol.Required(_MESSAGE): cv.string,
+        vol.Optional(_TITLE): cv.string,
+    }
+)
 
 
 async def _async_notify(
-    hass: HomeAssistant, call: ServiceCall, person: str | None
+    hass: HomeAssistant,
+    call: ServiceCall,
+    person: str | None,
+    *,
+    recipients: set[str] | None = None,
 ) -> None:
     """Deliver to the selected loaded entries and report any failures."""
     entries = [
@@ -51,9 +61,13 @@ async def _async_notify(
             raise ServiceValidationError(
                 f"No notification entity configured for {person}"
             )
+    if recipients is not None:
+        entries = [entry for entry in entries if entry.data[CONF_PERSON] in recipients]
     entries = [entry for entry in entries if entry.options.get(CONF_NOTIFY_ENTITY)]
     if not entries:
-        raise ServiceValidationError("No Family notification entities are configured")
+        raise ServiceValidationError(
+            "No Family notification entities are configured for the selected members"
+        )
 
     failed = []
     for entry in entries:
@@ -80,7 +94,7 @@ async def _async_notify(
 
 
 @callback
-def _register_description(hass: HomeAssistant, name: str, *, member: bool) -> None:
+def _register_description(hass: HomeAssistant, name: str) -> None:
     fields = {
         _MESSAGE: {
             "name": "Message",
@@ -94,17 +108,9 @@ def _register_description(hass: HomeAssistant, name: str, *, member: bool) -> No
             "selector": {"text": {}},
         },
     }
-    if member:
-        fields[_MEMBER] = {
-            "name": "Family member",
-            "description": (
-                "A configured person; omit to notify everyone with a destination."
-            ),
-            "selector": {"entity": {"domain": "person"}},
-        }
     async_set_service_schema(
         hass,
-        _NOTIFY,
+        DOMAIN,
         name,
         {"name": f"Send a notification with {name}", "fields": fields},
     )
@@ -113,14 +119,28 @@ def _register_description(hass: HomeAssistant, name: str, *, member: bool) -> No
 @callback
 def async_setup_notifications(hass: HomeAssistant) -> None:
     """Register the family broadcast action without replacing another service."""
-    if hass.services.has_service(_NOTIFY, DOMAIN):
-        raise HomeAssistantError("Cannot register notify.family: action already exists")
-
     async def notify_family(call: ServiceCall) -> None:
         await _async_notify(hass, call, call.data.get(_MEMBER))
 
-    hass.services.async_register(_NOTIFY, DOMAIN, notify_family, schema=_SCHEMA)
-    _register_description(hass, DOMAIN, member=True)
+    async def notify_relationships(call: ServiceCall) -> None:
+        relationship = call.service.removeprefix("notify_")
+        response = await hass.services.async_call(
+            DOMAIN,
+            f"get_{relationship}",
+            {ATTR_ENTITY_ID: call.data[ATTR_ENTITY_ID]},
+            blocking=True,
+            return_response=True,
+            context=call.context,
+        )
+        if response is None:
+            raise HomeAssistantError(f"Family {relationship} lookup returned no response")
+        await _async_notify(hass, call, None, recipients=set(response[relationship]))
+
+    hass.services.async_register(DOMAIN, "notify", notify_family, schema=_SCHEMA)
+    for action in ("notify_owners", "notify_parents"):
+        hass.services.async_register(
+            DOMAIN, action, notify_relationships, schema=_RELATIONSHIP_SCHEMA
+        )
 
 
 @callback
@@ -129,23 +149,30 @@ def async_register_person_action(
 ) -> CALLBACK_TYPE:
     """Register an individual action for a configured person."""
     person = entry.data[CONF_PERSON]
-    action = f"family_{person.split('.', 1)[1]}"
-    if hass.services.has_service(_NOTIFY, action):
-        raise ConfigEntryError(f"Cannot register notify.{action}: action already exists")
+    action = f"notify_{person.split('.', 1)[1]}"
+    if hass.services.has_service(DOMAIN, action):
+        _LOGGER.warning(
+            "Cannot register %s.%s: action already exists; use %s.notify with member %s",
+            DOMAIN,
+            action,
+            DOMAIN,
+            person,
+        )
+        return lambda: None
 
     async def notify_person(call: ServiceCall) -> None:
         await _async_notify(hass, call, person)
 
-    hass.services.async_register(_NOTIFY, action, notify_person, schema=_PERSON_SCHEMA)
-    registered_service = hass.services.async_services_for_domain(_NOTIFY)[action]
-    _register_description(hass, action, member=False)
+    hass.services.async_register(DOMAIN, action, notify_person, schema=_PERSON_SCHEMA)
+    registered_service = hass.services.async_services_for_domain(DOMAIN)[action]
+    _register_description(hass, action)
 
     @callback
     def remove_action() -> None:
         if (
-            hass.services.async_services_for_domain(_NOTIFY).get(action)
+            hass.services.async_services_for_domain(DOMAIN).get(action)
             is registered_service
         ):
-            hass.services.async_remove(_NOTIFY, action)
+            hass.services.async_remove(DOMAIN, action)
 
     return remove_action

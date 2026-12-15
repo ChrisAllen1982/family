@@ -14,7 +14,13 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.service import async_get_all_descriptions
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.family.const import CONF_NOTIFY_ENTITY, CONF_PERSON, DOMAIN
+from custom_components.family.const import (
+    CONF_CHILDREN,
+    CONF_NOTIFY_ENTITY,
+    CONF_PERSON,
+    CONF_PETS,
+    DOMAIN,
+)
 
 
 class TestNotificationEntity(NotifyEntity):
@@ -29,12 +35,16 @@ class TestNotificationEntity(NotifyEntity):
         self.async_send_message = AsyncMock()
 
 
-async def _add_family(hass, person, destination=None):
+async def _add_family(hass, person, destination=None, *, children=(), pets=()):
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=person,
         data={CONF_PERSON: person},
-        options={CONF_NOTIFY_ENTITY: destination},
+        options={
+            CONF_NOTIFY_ENTITY: destination,
+            CONF_CHILDREN: list(children),
+            CONF_PETS: list(pets),
+        },
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -48,7 +58,7 @@ async def _add_destination(hass, entity_id):
 
 
 async def _call(hass, action, **data):
-    await hass.services.async_call("notify", action, data, blocking=True)
+    await hass.services.async_call(DOMAIN, action, data, blocking=True)
 
 
 async def test_broadcast_and_person_actions_route_to_notify_entities(hass):
@@ -59,24 +69,24 @@ async def test_broadcast_and_person_actions_route_to_notify_entities(hass):
     chris = await _add_destination(hass, "notify.chris_phone")
     katy = await _add_destination(hass, "notify.katy_phone")
 
-    await _call(hass, "family", message="Hello", title="Family")
+    await _call(hass, "notify", message="Hello", title="Family")
     chris.async_send_message.assert_awaited_once_with(message="Hello", title="Family")
     katy.async_send_message.assert_awaited_once_with(message="Hello", title="Family")
     chris.async_send_message.reset_mock()
     katy.async_send_message.reset_mock()
 
-    await _call(hass, "family", message="Chris", member="person.chris")
-    await _call(hass, "family_katy", message="Katy")
+    await _call(hass, "notify", message="Chris", member="person.chris")
+    await _call(hass, "notify_katy", message="Katy")
     chris.async_send_message.assert_awaited_once_with(message="Chris")
     katy.async_send_message.assert_awaited_once_with(message="Katy")
 
     descriptions = await async_get_all_descriptions(hass)
-    assert "member" in descriptions["notify"]["family"]["fields"]
-    assert "message" in descriptions["notify"]["family_katy"]["fields"]
+    assert "member" in descriptions[DOMAIN]["notify"]["fields"]
+    assert "message" in descriptions[DOMAIN]["notify_katy"]["fields"]
     with pytest.raises(ServiceValidationError, match="No notification entity"):
-        await _call(hass, "family_harry", message="Hi")
+        await _call(hass, "notify_harry", message="Hi")
     with pytest.raises(ServiceValidationError, match="No loaded Family entry"):
-        await _call(hass, "family", message="Hi", member="person.unknown")
+        await _call(hass, "notify", message="Hi", member="person.unknown")
 
 
 async def test_broadcast_continues_after_failure_and_reports_it(hass):
@@ -93,7 +103,7 @@ async def test_broadcast_continues_after_failure_and_reports_it(hass):
     first.async_send_message.side_effect = HomeAssistantError("Delivery failed")
 
     with pytest.raises(HomeAssistantError, match=r"person.a.*person.c.*person.d"):
-        await _call(hass, "family", message="Hello")
+        await _call(hass, "notify", message="Hello")
     second.async_send_message.assert_awaited_once_with(message="Hello")
     unavailable.async_send_message.assert_not_awaited()
 
@@ -107,16 +117,16 @@ async def test_changes_and_unload_update_notification_routing(hass):
         entry, options={CONF_NOTIFY_ENTITY: "notify.second"}
     )
     await hass.async_block_till_done()
-    await _call(hass, "family_chris", message="Updated")
+    await _call(hass, "notify_chris", message="Updated")
     first.async_send_message.assert_not_awaited()
     second.async_send_message.assert_awaited_once_with(message="Updated")
 
     hass.config_entries.async_update_entry(entry, options={})
     await hass.async_block_till_done()
     with pytest.raises(ServiceValidationError, match="No Family notification"):
-        await _call(hass, "family", message="Hello")
+        await _call(hass, "notify", message="Hello")
     assert await hass.config_entries.async_unload(entry.entry_id)
-    assert not hass.services.has_service("notify", "family_chris")
+    assert not hass.services.has_service(DOMAIN, "notify_chris")
 
 
 async def test_notification_entity_config_form(hass):
@@ -148,22 +158,116 @@ async def test_existing_actions_are_not_overwritten_or_removed(hass):
     """Do not overwrite an existing action or remove a later replacement."""
     await _add_family(hass, "person.first")
     other_action = AsyncMock()
-    hass.services.async_register("notify", "family_second", other_action)
+    hass.services.async_register(DOMAIN, "notify_second", other_action)
     entry = MockConfigEntry(
         domain=DOMAIN, title="Second", data={CONF_PERSON: "person.second"}
     )
     entry.add_to_hass(hass)
-    assert not await hass.config_entries.async_setup(entry.entry_id)
-    await _call(hass, "family_second", message="Existing")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await _call(hass, "notify_second", message="Existing")
     other_action.assert_awaited_once()
 
     replacement = AsyncMock()
-    hass.services.async_register("notify", "family_first", replacement)
+    hass.services.async_register(DOMAIN, "notify_first", replacement)
     first = next(
         entry
         for entry in hass.config_entries.async_entries(DOMAIN)
         if entry.data.get(CONF_PERSON) == "person.first"
     )
     assert await hass.config_entries.async_unload(first.entry_id)
-    await _call(hass, "family_first", message="Replacement")
+    await _call(hass, "notify_first", message="Replacement")
     replacement.assert_awaited_once()
+
+
+async def test_reserved_person_alias_does_not_replace_relationship_action(hass, caplog):
+    """A reserved alias does not prevent the person from being configured."""
+    hass.states.async_set("person.parents", "home")
+    await _add_family(hass, "person.parents", "notify.phone")
+    phone = await _add_destination(hass, "notify.phone")
+    assert "Cannot register family.notify_parents" in caplog.text
+    await _call(hass, "notify", member="person.parents", message="Hello")
+    phone.async_send_message.assert_awaited_once_with(message="Hello")
+    with pytest.raises(ServiceValidationError, match="No Family notification"):
+        await _call(
+            hass, "notify_parents", entity_id="person.parents", message="Hello"
+        )
+
+
+async def test_notify_parents_and_owners_use_relationship_lookups(hass):
+    """Notify direct parents, and owners plus deduplicated ancestors."""
+    for person in ("pet", "child", "owner", "parent", "grandparent", "unrelated"):
+        hass.states.async_set(f"person.{person}", "home")
+    await _add_family(
+        hass, "person.owner", "notify.owner", children=["person.child"],
+        pets=["person.pet"]
+    )
+    await _add_family(
+        hass, "person.parent", "notify.parent",
+        children=["person.owner", "person.child"], pets=["person.pet"]
+    )
+    await _add_family(
+        hass, "person.grandparent", "notify.grandparent", children=["person.parent"]
+    )
+    await _add_family(hass, "person.unrelated", "notify.unrelated")
+    owner = await _add_destination(hass, "notify.owner")
+    parent = await _add_destination(hass, "notify.parent")
+    grandparent = await _add_destination(hass, "notify.grandparent")
+    unrelated = await _add_destination(hass, "notify.unrelated")
+
+    await hass.services.async_call(
+        DOMAIN, "notify_parents",
+        {"entity_id": "person.child", "message": "Hello", "title": "Family"},
+        blocking=True,
+    )
+    owner.async_send_message.assert_awaited_once_with(message="Hello", title="Family")
+    parent.async_send_message.assert_awaited_once_with(message="Hello", title="Family")
+    grandparent.async_send_message.assert_not_awaited()
+    unrelated.async_send_message.assert_not_awaited()
+    owner.async_send_message.reset_mock()
+    parent.async_send_message.reset_mock()
+
+    await hass.services.async_call(
+        DOMAIN, "notify_owners", {"entity_id": "person.pet", "message": "Pet"},
+        blocking=True,
+    )
+    owner.async_send_message.assert_awaited_once_with(message="Pet")
+    parent.async_send_message.assert_awaited_once_with(message="Pet")
+    grandparent.async_send_message.assert_awaited_once_with(message="Pet")
+    unrelated.async_send_message.assert_not_awaited()
+
+    descriptions = await async_get_all_descriptions(hass)
+    assert "entity_id" in descriptions[DOMAIN]["notify_owners"]["fields"]
+    assert "message" in descriptions[DOMAIN]["notify_parents"]["fields"]
+
+
+async def test_relationship_notifications_report_errors_and_continue(hass):
+    """Skip unconfigured recipients, continue on delivery errors, reject no matches."""
+    for person in ("child", "first", "second", "third", "stranger"):
+        hass.states.async_set(f"person.{person}", "home")
+    await _add_family(
+        hass, "person.first", "notify.first", children=["person.child"]
+    )
+    await _add_family(
+        hass, "person.second", "notify.second", children=["person.child"]
+    )
+    await _add_family(hass, "person.third", children=["person.child"])
+    first = await _add_destination(hass, "notify.first")
+    second = await _add_destination(hass, "notify.second")
+    first.async_send_message.side_effect = HomeAssistantError("Delivery failed")
+    with pytest.raises(HomeAssistantError, match="person.first"):
+        await hass.services.async_call(
+            DOMAIN, "notify_parents",
+            {"entity_id": "person.child", "message": "Hello"}, blocking=True,
+        )
+    second.async_send_message.assert_awaited_once_with(message="Hello")
+
+    with pytest.raises(ServiceValidationError, match="No Family notification"):
+        await hass.services.async_call(
+            DOMAIN, "notify_parents",
+            {"entity_id": "person.stranger", "message": "Hello"}, blocking=True,
+        )
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "notify_owners",
+            {"entity_id": "person.missing", "message": "Hello"}, blocking=True,
+        )
