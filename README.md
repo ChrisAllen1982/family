@@ -127,9 +127,9 @@ entry and add it again if needed. Other valid Family entries are unaffected.
 
 ## Obligations
 
-Each configured family member has an in-memory obligations calendar. The
-`obligations` attribute on their `family` entity maps ISO dates to lists of
-obligations. Use `family.add_obligation` to add an obligation and
+Each configured family member has a `calendar.<name>_obligations` entity visible
+on the Calendars tab. It appears as an all-day event on the obligation date.
+Use `family.add_obligation` to add an obligation and
 `family.clear_obligations` to remove obligations from an inclusive date range:
 
 ```yaml
