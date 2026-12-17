@@ -84,10 +84,14 @@ add_obligation:
       selector:
         entity:
           domain: person
-    date:
+    start:
       required: true
       selector:
-        text:
+        datetime:
+    end:
+      required: true
+      selector:
+        datetime:
     obligation:
       required: true
       selector:

@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 import logging
-from datetime import date
+from datetime import date, datetime
 
 import voluptuous as vol
 
@@ -18,6 +18,7 @@ from homeassistant.core import (
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_CHILDREN,
@@ -42,12 +43,30 @@ def _date_value(value: str) -> date:
         raise vol.Invalid("invalid_date") from err
 
 
-OBLIGATION_DATE_SCHEMA = vol.Schema(
-    {
-        vol.Required(ATTR_ENTITY_ID): cv.entity_domain("person"),
-        vol.Required("date"): _date_value,
-        vol.Required("obligation"): str,
-    }
+def _datetime_value(value: str | datetime) -> datetime:
+    """Validate a date and time and interpret naive values in local time."""
+    if isinstance(value, str) and "T" not in value and " " not in value:
+        raise vol.Invalid("A date and time is required")
+    return dt_util.as_local(cv.datetime(value))
+
+
+def _valid_interval(data: dict) -> dict:
+    """Require a positive duration."""
+    if dt_util.as_utc(data["end"]) <= dt_util.as_utc(data["start"]):
+        raise vol.Invalid("The end time must be after the start time")
+    return data
+
+
+OBLIGATION_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            vol.Required(ATTR_ENTITY_ID): cv.entity_domain("person"),
+            vol.Required("start"): _datetime_value,
+            vol.Required("end"): _datetime_value,
+            vol.Required("obligation"): str,
+        }
+    ),
+    _valid_interval,
 )
 
 CLEAR_OBLIGATIONS_SCHEMA = vol.Schema(
@@ -152,7 +171,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 translation_key="person_not_found",
                 translation_placeholders={"entity_id": entity_id},
             )
-        calendar.add_obligation(call.data["date"], call.data["obligation"])
+        calendar.add_obligation(
+            call.data["start"], call.data["end"], call.data["obligation"]
+        )
         async_dispatcher_send(hass, SIGNAL_OBLIGATIONS_UPDATED)
         return {"added": True}
 
@@ -167,6 +188,6 @@ def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN,
         "add_obligation",
         add_obligation,
-        schema=OBLIGATION_DATE_SCHEMA,
+        schema=OBLIGATION_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )

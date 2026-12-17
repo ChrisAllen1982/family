@@ -44,6 +44,28 @@
         }
       }
     },
+    "add_obligation": {
+      "name": "Add obligation",
+      "description": "Add a timed obligation for a family member.",
+      "fields": {
+        "entity_id": {
+          "name": "Person",
+          "description": "The family member with the obligation."
+        },
+        "start": {
+          "name": "Start",
+          "description": "The start date and time."
+        },
+        "end": {
+          "name": "End",
+          "description": "The end date and time."
+        },
+        "obligation": {
+          "name": "Obligation",
+          "description": "The event description."
+        }
+      }
+    },
     "notify": {
       "name": "Notify family",
       "description": "Send a notification to family members.",

@@ -128,7 +128,7 @@ entry and add it again if needed. Other valid Family entries are unaffected.
 ## Obligations
 
 Each configured family member has a `calendar.<name>_obligations` entity visible
-on the Calendars tab. It appears as an all-day event on the obligation date.
+on the Calendars tab. Obligations appear as timed events with a start and end.
 Use `family.add_obligation` to add an obligation and
 `family.clear_obligations` to remove obligations from an inclusive date range:
 
@@ -136,7 +136,8 @@ Use `family.add_obligation` to add an obligation and
 - action: family.add_obligation
   data:
     entity_id: person.chris
-    date: "2026-12-18"
+    start: "2026-12-18 09:00:00"
+    end: "2026-12-18 10:00:00"
     obligation: Dentist
 - action: family.clear_obligations
   data:
@@ -144,6 +145,11 @@ Use `family.add_obligation` to add an obligation and
     start_date: "2026-12-18"
     end_date: "2026-12-20"
 ```
+
+Times without a timezone use the Home Assistant local timezone. The end must be
+after the start. Clearing uses the obligation's local start date. Update existing
+automations to replace the `date` field with `start` and `end`. Obligations are
+stored in memory and do not survive a Home Assistant restart.
 
 ## Validation
 

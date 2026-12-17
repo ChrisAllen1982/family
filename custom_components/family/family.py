@@ -33,7 +33,7 @@ from .const import (
     SIGNAL_MEMBERS_UPDATED,
     SIGNAL_OBLIGATIONS_UPDATED,
 )
-from .obligations import ObligationsCalendar
+from .obligations import ObligationsCalendar, TimedObligation
 
 UNIQUE_ID_PREFIX = "member:"
 
@@ -122,14 +122,15 @@ class FamilyManager:
     def add_obligation(
         self,
         member: str,
-        obligation_date: date | datetime | str,
-        obligation: Any,
+        start: datetime,
+        end: datetime,
+        obligation: str,
     ) -> None:
         """Add an obligation to a family member's calendar."""
         calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(member)
         if calendar is None:
             raise KeyError(f"Unknown family member: {member}")
-        calendar.add_obligation(obligation_date, obligation)
+        calendar.add_obligation(start, end, obligation)
 
 
 def _coordinates(state: State | None) -> tuple[float, float] | None:
@@ -185,14 +186,15 @@ class FamilyMember(Entity):
 
     def add_obligation(
         self,
-        obligation_date: date | datetime | str,
-        obligation: Any,
+        start: datetime,
+        end: datetime,
+        obligation: str,
     ) -> None:
         """Add an obligation to this member's calendar."""
         calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(self._member)
         if calendar is None:
             raise KeyError(f"Unknown family member: {self._member}")
-        calendar.add_obligation(obligation_date, obligation)
+        calendar.add_obligation(start, end, obligation)
         self._update_state()
         if self.hass.states.get(self.entity_id) is not None:
             self.async_write_ha_state()
@@ -204,7 +206,16 @@ class FamilyMember(Entity):
         if calendar is None:
             return {}
         return {
-            day.isoformat(): list(obligations)
+            day.isoformat(): [
+                {
+                    "start": obligation.start.isoformat(),
+                    "end": obligation.end.isoformat(),
+                    "summary": obligation.summary,
+                }
+                if isinstance(obligation, TimedObligation)
+                else obligation
+                for obligation in obligations
+            ]
             for day, obligations in calendar.get().items()
         }
 

@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback, EntityPlatform
+from homeassistant.util import dt as dt_util
 
 from .const import (
     DATA_MEMBERS,
@@ -21,7 +22,7 @@ from .const import (
     SIGNAL_MEMBERS_UPDATED,
     SIGNAL_OBLIGATIONS_UPDATED,
 )
-from .obligations import ObligationsCalendar
+from .obligations import ObligationsCalendar, TimedObligation
 
 UNIQUE_ID_PREFIX = "obligations:"
 
@@ -143,6 +144,13 @@ class FamilyObligationsCalendar(CalendarEntity):
         ]
 
     def _event(self, day: date, obligation: Any) -> CalendarEvent:
+        if isinstance(obligation, TimedObligation):
+            return CalendarEvent(
+                start=obligation.start,
+                end=obligation.end,
+                summary=obligation.summary,
+                uid=f"{self._member}:{obligation.start.isoformat()}:{obligation.summary}",
+            )
         return CalendarEvent(
             start=day,
             end=day + timedelta(days=1),
@@ -153,16 +161,15 @@ class FamilyObligationsCalendar(CalendarEntity):
     @property
     def event(self) -> CalendarEvent | None:
         """Return the next current or upcoming obligation."""
-        today = datetime.now().astimezone().date()
+        now = dt_util.utcnow()
         upcoming = [
-            (day, obligation)
+            event
             for day, obligation in self._events()
-            if day >= today
+            if _as_utc((event := self._event(day, obligation)).end) > now
         ]
         if not upcoming:
             return None
-        day, obligation = sorted(upcoming, key=lambda item: item[0])[0]
-        return self._event(day, obligation)
+        return min(upcoming, key=lambda event: _as_utc(event.start))
 
     async def async_get_events(
         self,
@@ -171,10 +178,18 @@ class FamilyObligationsCalendar(CalendarEntity):
         end_date: datetime,
     ) -> list[CalendarEvent]:
         """Return obligation events overlapping the requested range."""
-        range_start = start_date.date()
-        range_end = end_date.date()
         events = []
+        range_start = dt_util.as_utc(start_date)
+        range_end = dt_util.as_utc(end_date)
         for day, obligation in self._events():
-            if range_start <= day < range_end:
-                events.append(self._event(day, obligation))
-        return sorted(events, key=lambda event: event.start)
+            event = self._event(day, obligation)
+            if _as_utc(event.start) < range_end and _as_utc(event.end) > range_start:
+                events.append(event)
+        return sorted(events, key=lambda event: _as_utc(event.start))
+
+
+def _as_utc(value: date | datetime) -> datetime:
+    """Convert event dates and datetimes to UTC for interval comparisons."""
+    if isinstance(value, datetime):
+        return dt_util.as_utc(dt_util.as_local(value))
+    return dt_util.as_utc(dt_util.as_local(datetime.combine(value, datetime.min.time())))
