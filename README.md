@@ -125,6 +125,26 @@ The former `notify.family` and `notify.family_<name>` actions have moved to
 If a Family entry reports that it has no configured person, remove that invalid
 entry and add it again if needed. Other valid Family entries are unaffected.
 
+## Obligations
+
+Each configured family member has an in-memory obligations calendar. The
+`obligations` attribute on their `family` entity maps ISO dates to lists of
+obligations. Use `family.add_obligation` to add an obligation and
+`family.clear_obligations` to remove obligations from an inclusive date range:
+
+```yaml
+- action: family.add_obligation
+  data:
+    entity_id: person.chris
+    date: "2026-12-18"
+    obligation: Dentist
+- action: family.clear_obligations
+  data:
+    entity_id: person.chris
+    start_date: "2026-12-18"
+    end_date: "2026-12-20"
+```
+
 ## Validation
 
 GitHub Actions runs HACS and Home Assistant Hassfest validation on pushes and

@@ -60,3 +60,35 @@ notify_owners:
     title:
       selector:
         text:
+
+clear_obligations:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: person
+    start_date:
+      required: true
+      selector:
+        text:
+    end_date:
+      required: true
+      selector:
+        text:
+
+add_obligation:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: person
+    date:
+      required: true
+      selector:
+        text:
+    obligation:
+      required: true
+      selector:
+        text:

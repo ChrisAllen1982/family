@@ -10,4 +10,6 @@ CONF_TOGETHER_DISTANCE = "together_distance"
 DEFAULT_TOGETHER_DISTANCE = 50.0
 SIGNAL_DISTANCE_UPDATED = f"{DOMAIN}_distance_updated"
 SIGNAL_MEMBERS_UPDATED = f"{DOMAIN}_members_updated"
+SIGNAL_OBLIGATIONS_UPDATED = f"{DOMAIN}_obligations_updated"
 DATA_MEMBERS = "members"
+DATA_OBLIGATIONS = "obligations"

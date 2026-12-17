@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -26,10 +27,13 @@ from .const import (
     CONF_PETS,
     CONF_TOGETHER_DISTANCE,
     DATA_MEMBERS,
+    DATA_OBLIGATIONS,
     DOMAIN,
     SIGNAL_DISTANCE_UPDATED,
     SIGNAL_MEMBERS_UPDATED,
+    SIGNAL_OBLIGATIONS_UPDATED,
 )
+from .obligations import ObligationsCalendar
 
 UNIQUE_ID_PREFIX = "member:"
 
@@ -71,6 +75,11 @@ class FamilyManager:
             for entry_members in self.hass.data[DOMAIN][DATA_MEMBERS].values():
                 members.update(entry_members)
             desired_ids = {f"{UNIQUE_ID_PREFIX}{member}" for member in members}
+            calendars = self.hass.data[DOMAIN][DATA_OBLIGATIONS]
+            for member in members - calendars.keys():
+                calendars[member] = ObligationsCalendar()
+            for member in calendars.keys() - members:
+                calendars.pop(member, None)
             registry = er.async_get(self.hass)
             for registered in er.async_entries_for_config_entry(
                 registry, self.entry.entry_id
@@ -100,6 +109,28 @@ class FamilyManager:
                     entity.update_members(members)
             self._members = members
 
+    def clear_obligations(
+        self,
+        member: str,
+        start_date: date | datetime | str,
+        end_date: date | datetime | str,
+    ) -> int:
+        """Clear a family member's obligations in an inclusive date range."""
+        calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(member)
+        return calendar.clear_obligations(start_date, end_date) if calendar else 0
+
+    def add_obligation(
+        self,
+        member: str,
+        obligation_date: date | datetime | str,
+        obligation: Any,
+    ) -> None:
+        """Add an obligation to a family member's calendar."""
+        calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(member)
+        if calendar is None:
+            raise KeyError(f"Unknown family member: {member}")
+        calendar.add_obligation(obligation_date, obligation)
+
 
 def _coordinates(state: State | None) -> tuple[float, float] | None:
     """Return valid coordinates for an available person."""
@@ -128,6 +159,7 @@ class FamilyMember(Entity):
 
     def __init__(self, hass: HomeAssistant, member: str, members: set[str]) -> None:
         """Initialize a family member."""
+        self.hass = hass
         self._member = member
         self._members = set(members)
         self._unsub_locations = None
@@ -135,6 +167,46 @@ class FamilyMember(Entity):
         self._attr_name = state.name if state else member
         self._attr_unique_id = f"{UNIQUE_ID_PREFIX}{member}"
         self.entity_id = f"{DOMAIN}.{member.split('.', 1)[1]}"
+
+    def clear_obligations(
+        self,
+        start_date: date | datetime | str,
+        end_date: date | datetime | str,
+    ) -> int:
+        """Clear this member's obligations in an inclusive date range."""
+        calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(self._member)
+        if calendar is None:
+            return 0
+        removed = calendar.clear_obligations(start_date, end_date)
+        self._update_state()
+        if self.hass.states.get(self.entity_id) is not None:
+            self.async_write_ha_state()
+        return removed
+
+    def add_obligation(
+        self,
+        obligation_date: date | datetime | str,
+        obligation: Any,
+    ) -> None:
+        """Add an obligation to this member's calendar."""
+        calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(self._member)
+        if calendar is None:
+            raise KeyError(f"Unknown family member: {self._member}")
+        calendar.add_obligation(obligation_date, obligation)
+        self._update_state()
+        if self.hass.states.get(self.entity_id) is not None:
+            self.async_write_ha_state()
+
+    @property
+    def obligations(self) -> dict[str, list[Any]]:
+        """Return this member's obligations keyed by ISO date."""
+        calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(self._member)
+        if calendar is None:
+            return {}
+        return {
+            day.isoformat(): list(obligations)
+            for day, obligations in calendar.get().items()
+        }
 
     async def async_added_to_hass(self) -> None:
         """Listen for source-person and shared distance changes."""
@@ -146,7 +218,18 @@ class FamilyMember(Entity):
                 self.hass, SIGNAL_DISTANCE_UPDATED, self._distance_changed
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_OBLIGATIONS_UPDATED, self._obligations_changed
+            )
+        )
         self._update_state()
+
+    @callback
+    def _obligations_changed(self) -> None:
+        """Refresh this member's obligations attribute."""
+        self._update_state()
+        self.async_write_ha_state()
 
     @callback
     def _unsubscribe_locations(self) -> None:
@@ -216,6 +299,7 @@ class FamilyMember(Entity):
                 "nearby_family_members": nearby if origin is not None else None,
                 "unavailable_family_members": unavailable,
                 CONF_TOGETHER_DISTANCE: threshold,
+                "obligations": self.obligations,
             }
         )
         self._attr_extra_state_attributes = attributes

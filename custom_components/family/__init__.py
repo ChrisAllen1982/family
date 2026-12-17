@@ -16,6 +16,7 @@ from .const import (
     CONF_PETS,
     CONF_TOGETHER_DISTANCE,
     DATA_MEMBERS,
+    DATA_OBLIGATIONS,
     DEFAULT_TOGETHER_DISTANCE,
     DOMAIN,
     ENTRY_TYPE_SETTINGS,
@@ -35,6 +36,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.data[DOMAIN] = {
         CONF_TOGETHER_DISTANCE: DEFAULT_TOGETHER_DISTANCE,
         DATA_MEMBERS: {},
+        DATA_OBLIGATIONS: {},
         "component": EntityComponent(_LOGGER, DOMAIN, hass),
     }
     hass.data[DOMAIN]["component"].register_shutdown()

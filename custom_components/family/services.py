@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import logging
+from datetime import date
 
 import voluptuous as vol
 
@@ -14,6 +15,7 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
@@ -22,12 +24,39 @@ from .const import (
     CONF_ENTRY_TYPE,
     CONF_PERSON,
     CONF_PETS,
+    DATA_OBLIGATIONS,
     DOMAIN,
     ENTRY_TYPE_SETTINGS,
+    SIGNAL_OBLIGATIONS_UPDATED,
 )
 
 LOOKUP_SCHEMA = vol.Schema({vol.Required(ATTR_ENTITY_ID): cv.entity_domain("person")})
 _LOGGER = logging.getLogger(__name__)
+
+
+def _date_value(value: str) -> date:
+    """Validate and convert an ISO date used by obligation actions."""
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError) as err:
+        raise vol.Invalid("invalid_date") from err
+
+
+OBLIGATION_DATE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_ENTITY_ID): cv.entity_domain("person"),
+        vol.Required("date"): _date_value,
+        vol.Required("obligation"): str,
+    }
+)
+
+CLEAR_OBLIGATIONS_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_ENTITY_ID): cv.entity_domain("person"),
+        vol.Required("start_date"): _date_value,
+        vol.Required("end_date"): _date_value,
+    }
+)
 
 
 @callback
@@ -86,3 +115,58 @@ def async_setup_services(hass: HomeAssistant) -> None:
             schema=LOOKUP_SCHEMA,
             supports_response=SupportsResponse.ONLY,
         )
+
+    @callback
+    def clear_obligations(call: ServiceCall) -> ServiceResponse:
+        """Clear one member's obligations over an inclusive date range."""
+        entity_id = call.data[ATTR_ENTITY_ID]
+        if hass.states.get(entity_id) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="person_not_found",
+                translation_placeholders={"entity_id": entity_id},
+            )
+        calendar = hass.data[DOMAIN][DATA_OBLIGATIONS].get(entity_id)
+        if calendar is None:
+            return {"cleared": 0}
+        cleared = calendar.clear_obligations(
+            call.data["start_date"], call.data["end_date"]
+        )
+        async_dispatcher_send(hass, SIGNAL_OBLIGATIONS_UPDATED)
+        return {"cleared": cleared}
+
+    @callback
+    def add_obligation(call: ServiceCall) -> ServiceResponse:
+        """Add an obligation to one family member's calendar."""
+        entity_id = call.data[ATTR_ENTITY_ID]
+        if hass.states.get(entity_id) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="person_not_found",
+                translation_placeholders={"entity_id": entity_id},
+            )
+        calendar = hass.data[DOMAIN][DATA_OBLIGATIONS].get(entity_id)
+        if calendar is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="person_not_found",
+                translation_placeholders={"entity_id": entity_id},
+            )
+        calendar.add_obligation(call.data["date"], call.data["obligation"])
+        async_dispatcher_send(hass, SIGNAL_OBLIGATIONS_UPDATED)
+        return {"added": True}
+
+    hass.services.async_register(
+        DOMAIN,
+        "clear_obligations",
+        clear_obligations,
+        schema=CLEAR_OBLIGATIONS_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "add_obligation",
+        add_obligation,
+        schema=OBLIGATION_DATE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
