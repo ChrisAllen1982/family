@@ -64,6 +64,7 @@ OBLIGATION_SCHEMA = vol.All(
             vol.Required("start"): _datetime_value,
             vol.Required("end"): _datetime_value,
             vol.Required("obligation"): str,
+            vol.Optional("obligation_type", default="hard"): vol.In(("hard", "soft")),
         }
     ),
     _valid_interval,
@@ -172,7 +173,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 translation_placeholders={"entity_id": entity_id},
             )
         calendar.add_obligation(
-            call.data["start"], call.data["end"], call.data["obligation"]
+            call.data["start"],
+            call.data["end"],
+            call.data["obligation"],
+            call.data["obligation_type"],
         )
         async_dispatcher_send(hass, SIGNAL_OBLIGATIONS_UPDATED)
         return {"added": True}

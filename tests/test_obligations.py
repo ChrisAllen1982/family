@@ -1,6 +1,6 @@
 """Test obligation calendar storage."""
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -10,10 +10,13 @@ import yaml
 from custom_components.family.obligations import ObligationsCalendar
 from custom_components.family.const import CONF_CHILDREN, CONF_PERSON, CONF_PETS, DOMAIN
 from custom_components.family.services import OBLIGATION_SCHEMA
-from homeassistant.helpers import selector
+from homeassistant.helpers import entity_registry as er, selector
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 
 def test_add_and_clear_obligations_inclusive():
@@ -79,6 +82,7 @@ async def test_timed_obligation_action_and_calendar_overlap(hass):
             "start": "2099-01-01T23:30:00-08:00",
             "end": "2099-01-02T01:00:00-08:00",
             "summary": "Dentist",
+            "obligation_type": "hard",
         }
     ]
     calendar = hass.states.get("calendar.chris_obligations")
@@ -180,3 +184,146 @@ def test_add_obligation_datetime_selectors():
     assert isinstance(
         selector.selector(fields["end"]["selector"]), selector.DateTimeSelector
     )
+    assert fields["obligation_type"]["default"] == "hard"
+    assert isinstance(
+        selector.selector(fields["obligation_type"]["selector"]),
+        selector.SelectSelector,
+    )
+
+
+async def test_next_obligation_sensors(hass, freezer):
+    """Track all obligations and hard obligations separately."""
+    now = datetime(2026, 12, 18, 12, tzinfo=UTC)
+    freezer.move_to(now)
+    hass.states.async_set("person.chris", "home")
+    hass.states.async_set("person.child", "home")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Chris",
+        data={CONF_PERSON: "person.chris"},
+        options={CONF_CHILDREN: ["person.child"], CONF_PETS: []},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    def value(entity_id):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.attributes["device_class"] == "timestamp"
+        return state.state
+
+    hard = "sensor.chris_next_hard_obligation"
+    next_obligation = "sensor.chris_next_obligation"
+    assert value(hard) == "unknown"
+    assert value(next_obligation) == "unknown"
+    assert value("sensor.child_next_hard_obligation") == "unknown"
+    assert hass.states.get("sensor.chris_next_soft_obligation") is None
+
+    async def add(start, end, kind=None, person="person.chris"):
+        data = {
+            "entity_id": person,
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "obligation": "Event",
+        }
+        if kind is not None:
+            data["obligation_type"] = kind
+        await hass.services.async_call(
+            DOMAIN, "add_obligation", data, blocking=True, return_response=True
+        )
+
+    await add(now - timedelta(hours=2), now - timedelta(hours=1))
+    await add(now + timedelta(hours=3), now + timedelta(hours=4))
+    await add(now - timedelta(hours=1), now + timedelta(hours=1))
+    await add(now + timedelta(hours=2), now + timedelta(hours=3), "soft")
+    await add(now, now + timedelta(hours=4), "soft", "person.child")
+    assert datetime.fromisoformat(value(hard)) == now - timedelta(hours=1)
+    assert datetime.fromisoformat(value(next_obligation)) == now - timedelta(hours=1)
+    assert datetime.fromisoformat(value("sensor.child_next_obligation")) == now
+    assert hass.states.get("family.chris").attributes["obligations"]["2026-12-18"][
+        -1
+    ]["obligation_type"] == "soft"
+
+    freezer.move_to(now + timedelta(hours=1))
+    async_fire_time_changed(hass, now + timedelta(hours=1))
+    await hass.async_block_till_done()
+    assert datetime.fromisoformat(value(hard)) == now + timedelta(hours=3)
+    assert datetime.fromisoformat(value(next_obligation)) == now + timedelta(hours=2)
+
+    freezer.move_to(now + timedelta(hours=3))
+    async_fire_time_changed(hass, now + timedelta(hours=3))
+    await hass.async_block_till_done()
+    assert datetime.fromisoformat(value(next_obligation)) == now + timedelta(hours=3)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "clear_obligations",
+        {
+            "entity_id": "person.chris",
+            "start_date": "2026-12-18",
+            "end_date": "2026-12-18",
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert value(hard) == "unknown"
+    assert value(next_obligation) == "unknown"
+    assert datetime.fromisoformat(value("sensor.child_next_obligation")) == now
+    await add(now + timedelta(hours=5), now + timedelta(hours=6), "soft")
+    assert datetime.fromisoformat(value(next_obligation)) == now + timedelta(hours=5)
+    assert value(hard) == "unknown"
+    freezer.move_to(now + timedelta(hours=6))
+    async_fire_time_changed(hass, now + timedelta(hours=6))
+    await hass.async_block_till_done()
+    assert value(next_obligation) == "unknown"
+
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_CHILDREN: [], CONF_PETS: []}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.child_next_hard_obligation") is None
+    assert hass.states.get("sensor.child_next_obligation") is None
+
+
+async def test_obsolete_soft_sensor_is_removed(hass):
+    """Remove a previously registered soft-only sensor when settings reload."""
+    hass.states.async_set("person.chris", "home")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Chris",
+        data={CONF_PERSON: "person.chris"},
+        options={CONF_CHILDREN: [], CONF_PETS: []},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    hard = registry.async_get("sensor.chris_next_hard_obligation")
+    assert hard is not None
+    legacy = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "next_obligation:person.chris:soft",
+        config_entry=hass.config_entries.async_get_entry(hard.config_entry_id),
+        suggested_object_id="chris_next_soft_obligation",
+    )
+    assert await hass.config_entries.async_reload(hard.config_entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get(legacy.entity_id) is None
+    assert hass.states.get("sensor.chris_next_obligation") is not None
+    assert hass.states.get("sensor.chris_next_hard_obligation") is not None
+
+
+def test_obligation_type_validation():
+    """Default to hard and reject types other than hard or soft."""
+    data = {
+        "entity_id": "person.chris",
+        "start": "2099-01-01 09:00:00",
+        "end": "2099-01-01 10:00:00",
+        "obligation": "Test",
+    }
+    assert OBLIGATION_SCHEMA(data)["obligation_type"] == "hard"
+    assert OBLIGATION_SCHEMA({**data, "obligation_type": "soft"})["obligation_type"] == "soft"
+    with pytest.raises(vol.Invalid):
+        OBLIGATION_SCHEMA({**data, "obligation_type": "optional"})

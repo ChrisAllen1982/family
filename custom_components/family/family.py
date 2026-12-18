@@ -14,7 +14,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Event, HomeAssistant, State, callback
 from homeassistant.helpers import entity_platform, entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback, EntityPlatform
 from homeassistant.helpers.event import async_track_state_change_event
@@ -33,7 +33,7 @@ from .const import (
     SIGNAL_MEMBERS_UPDATED,
     SIGNAL_OBLIGATIONS_UPDATED,
 )
-from .obligations import ObligationsCalendar, TimedObligation
+from .obligations import ObligationType, ObligationsCalendar, TimedObligation
 
 UNIQUE_ID_PREFIX = "member:"
 
@@ -117,7 +117,11 @@ class FamilyManager:
     ) -> int:
         """Clear a family member's obligations in an inclusive date range."""
         calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(member)
-        return calendar.clear_obligations(start_date, end_date) if calendar else 0
+        if calendar is None:
+            return 0
+        removed = calendar.clear_obligations(start_date, end_date)
+        async_dispatcher_send(self.hass, SIGNAL_OBLIGATIONS_UPDATED)
+        return removed
 
     def add_obligation(
         self,
@@ -125,12 +129,14 @@ class FamilyManager:
         start: datetime,
         end: datetime,
         obligation: str,
+        obligation_type: ObligationType = "hard",
     ) -> None:
         """Add an obligation to a family member's calendar."""
         calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(member)
         if calendar is None:
             raise KeyError(f"Unknown family member: {member}")
-        calendar.add_obligation(start, end, obligation)
+        calendar.add_obligation(start, end, obligation, obligation_type)
+        async_dispatcher_send(self.hass, SIGNAL_OBLIGATIONS_UPDATED)
 
 
 def _coordinates(state: State | None) -> tuple[float, float] | None:
@@ -179,6 +185,7 @@ class FamilyMember(Entity):
         if calendar is None:
             return 0
         removed = calendar.clear_obligations(start_date, end_date)
+        async_dispatcher_send(self.hass, SIGNAL_OBLIGATIONS_UPDATED)
         self._update_state()
         if self.hass.states.get(self.entity_id) is not None:
             self.async_write_ha_state()
@@ -189,12 +196,14 @@ class FamilyMember(Entity):
         start: datetime,
         end: datetime,
         obligation: str,
+        obligation_type: ObligationType = "hard",
     ) -> None:
         """Add an obligation to this member's calendar."""
         calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(self._member)
         if calendar is None:
             raise KeyError(f"Unknown family member: {self._member}")
-        calendar.add_obligation(start, end, obligation)
+        calendar.add_obligation(start, end, obligation, obligation_type)
+        async_dispatcher_send(self.hass, SIGNAL_OBLIGATIONS_UPDATED)
         self._update_state()
         if self.hass.states.get(self.entity_id) is not None:
             self.async_write_ha_state()
@@ -211,6 +220,7 @@ class FamilyMember(Entity):
                     "start": obligation.start.isoformat(),
                     "end": obligation.end.isoformat(),
                     "summary": obligation.summary,
+                    "obligation_type": obligation.obligation_type,
                 }
                 if isinstance(obligation, TimedObligation)
                 else obligation

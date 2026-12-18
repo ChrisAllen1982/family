@@ -93,7 +93,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN][CONF_TOGETHER_DISTANCE] = entry.options[CONF_TOGETHER_DISTANCE]
         if not await hass.data[DOMAIN]["component"].async_setup_entry(entry):
             return False
-        await hass.config_entries.async_forward_entry_setups(entry, ("calendar",))
+        await hass.config_entries.async_forward_entry_setups(entry, ("calendar", "sensor"))
         entry.async_on_unload(entry.add_update_listener(_async_options_updated))
         async_dispatcher_send(hass, SIGNAL_DISTANCE_UPDATED)
         return True
@@ -114,7 +114,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload global settings or a person's family relationships."""
     if entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SETTINGS:
-        await hass.config_entries.async_unload_platforms(entry, ("calendar",))
+        await hass.config_entries.async_unload_platforms(entry, ("calendar", "sensor"))
         return await hass.data[DOMAIN]["component"].async_unload_entry(entry)
     hass.data[DOMAIN][DATA_MEMBERS].pop(entry.entry_id, None)
     async_dispatcher_send(hass, SIGNAL_MEMBERS_UPDATED)

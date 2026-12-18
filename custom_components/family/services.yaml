@@ -96,3 +96,10 @@ add_obligation:
       required: true
       selector:
         text:
+    obligation_type:
+      default: hard
+      selector:
+        select:
+          options:
+            - hard
+            - soft

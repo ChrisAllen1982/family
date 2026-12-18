@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from homeassistant.util import dt as dt_util
+
+ObligationType = Literal["hard", "soft"]
 
 
 @dataclass(frozen=True)
@@ -16,6 +18,7 @@ class TimedObligation:
     start: datetime
     end: datetime
     summary: str
+    obligation_type: ObligationType = "hard"
 
 
 def _as_date(value: date | datetime | str) -> date:
@@ -44,14 +47,20 @@ class ObligationsCalendar:
         self._obligations.setdefault(day, []).append(obligation)
 
     def add_obligation(
-        self, start: datetime, end: datetime, obligation: str
+        self,
+        start: datetime,
+        end: datetime,
+        obligation: str,
+        obligation_type: ObligationType = "hard",
     ) -> None:
         """Add a timed obligation, indexed by its local start date."""
+        if obligation_type not in ("hard", "soft"):
+            raise ValueError(f"Invalid obligation type: {obligation_type}")
         start = dt_util.as_local(start)
         end = dt_util.as_local(end)
         if dt_util.as_utc(end) <= dt_util.as_utc(start):
             raise ValueError("The end time must be after the start time")
-        self.add(start.date(), TimedObligation(start, end, obligation))
+        self.add(start.date(), TimedObligation(start, end, obligation, obligation_type))
 
     def clear(
         self,

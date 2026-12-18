@@ -139,6 +139,7 @@ Use `family.add_obligation` to add an obligation and
     start: "2026-12-18 09:00:00"
     end: "2026-12-18 10:00:00"
     obligation: Dentist
+    obligation_type: hard
 - action: family.clear_obligations
   data:
     entity_id: person.chris
@@ -147,7 +148,14 @@ Use `family.add_obligation` to add an obligation and
 ```
 
 Times without a timezone use the Home Assistant local timezone. The end must be
-after the start. Clearing uses the obligation's local start date. Update existing
+after the start. `obligation_type` can be `hard` or `soft` and defaults to
+`hard` when omitted. Each member also has
+`sensor.<name>_next_hard_obligation` and `sensor.<name>_next_obligation`
+timestamp sensors. The first shows the start of the earliest ongoing or upcoming
+hard obligation; the second includes both hard and soft obligations. Each is
+`unknown` when none exists, and an ongoing event remains selected until it
+ends. The former soft-only sensor is removed; update any automations using it.
+Clearing uses the obligation's local start date. Update existing
 automations to replace the `date` field with `start` and `end`. Obligations are
 stored in memory and do not survive a Home Assistant restart.
 

@@ -63,6 +63,10 @@
         "obligation": {
           "name": "Obligation",
           "description": "The event description."
+        },
+        "obligation_type": {
+          "name": "Obligation type",
+          "description": "Hard or soft; defaults to hard."
         }
       }
     },
