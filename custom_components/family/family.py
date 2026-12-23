@@ -13,7 +13,8 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import Event, HomeAssistant, State, callback
-from homeassistant.helpers import entity_platform, entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_platform, entity_registry as er
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback, EntityPlatform
@@ -23,6 +24,7 @@ from homeassistant.util import location
 from .const import (
     CONF_CALENDARS,
     CONF_CHILDREN,
+    CONF_DATE_OF_BIRTH,
     CONF_PERSON,
     CONF_PETS,
     CONF_TOGETHER_DISTANCE,
@@ -33,9 +35,16 @@ from .const import (
     SIGNAL_MEMBERS_UPDATED,
     SIGNAL_OBLIGATIONS_UPDATED,
 )
-from .obligations import ObligationType, ObligationsCalendar, TimedObligation
+from .obligations import ObligationType, TimedObligation, configured_obligation_members
 
 UNIQUE_ID_PREFIX = "member:"
+
+
+def member_device_info(hass: HomeAssistant, member: str) -> DeviceInfo:
+    """Identify the device that owns a family member's entities."""
+    state = hass.states.get(member)
+    name = state.name if state else member.split(".", 1)[1]
+    return DeviceInfo(identifiers={(DOMAIN, member)}, name=name)
 
 
 async def async_setup_entry(
@@ -75,11 +84,6 @@ class FamilyManager:
             for entry_members in self.hass.data[DOMAIN][DATA_MEMBERS].values():
                 members.update(entry_members)
             desired_ids = {f"{UNIQUE_ID_PREFIX}{member}" for member in members}
-            calendars = self.hass.data[DOMAIN][DATA_OBLIGATIONS]
-            for member in members - calendars.keys():
-                calendars[member] = ObligationsCalendar()
-            for member in calendars.keys() - members:
-                calendars.pop(member, None)
             registry = er.async_get(self.hass)
             for registered in er.async_entries_for_config_entry(
                 registry, self.entry.entry_id
@@ -91,9 +95,19 @@ class FamilyManager:
                     and registered.unique_id not in desired_ids
                 ):
                     entity = self.platform.entities.get(registered.entity_id)
+                    member = registered.unique_id.removeprefix(UNIQUE_ID_PREFIX)
                     registry.async_remove(registered.entity_id)
                     if entity is not None:
                         await entity.async_remove(force_remove=True)
+                    devices = dr.async_get(self.hass)
+                    device = devices.async_get_device(identifiers={(DOMAIN, member)})
+                    if device is not None:
+                        if device.config_entries == {self.entry.entry_id}:
+                            devices.async_remove_device(device.id)
+                        elif self.entry.entry_id in device.config_entries:
+                            devices.async_update_device(
+                                device.id, remove_config_entry_id=self.entry.entry_id
+                            )
             new_members = members - self._members
             if new_members:
                 await self.platform.async_add_entities(
@@ -133,8 +147,8 @@ class FamilyManager:
     ) -> None:
         """Add an obligation to a family member's calendar."""
         calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(member)
-        if calendar is None:
-            raise KeyError(f"Unknown family member: {member}")
+        if calendar is None or member not in configured_obligation_members(self.hass):
+            raise KeyError(f"No calendars configured for {member}")
         calendar.add_obligation(start, end, obligation, obligation_type)
         async_dispatcher_send(self.hass, SIGNAL_OBLIGATIONS_UPDATED)
 
@@ -173,6 +187,7 @@ class FamilyMember(Entity):
         state = hass.states.get(member)
         self._attr_name = state.name if state else member
         self._attr_unique_id = f"{UNIQUE_ID_PREFIX}{member}"
+        self._attr_device_info = member_device_info(hass, member)
         self.entity_id = f"{DOMAIN}.{member.split('.', 1)[1]}"
 
     def clear_obligations(
@@ -200,8 +215,11 @@ class FamilyMember(Entity):
     ) -> None:
         """Add an obligation to this member's calendar."""
         calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(self._member)
-        if calendar is None:
-            raise KeyError(f"Unknown family member: {self._member}")
+        if (
+            calendar is None
+            or self._member not in configured_obligation_members(self.hass)
+        ):
+            raise KeyError(f"No calendars configured for {self._member}")
         calendar.add_obligation(start, end, obligation, obligation_type)
         async_dispatcher_send(self.hass, SIGNAL_OBLIGATIONS_UPDATED)
         self._update_state()
@@ -212,7 +230,10 @@ class FamilyMember(Entity):
     def obligations(self) -> dict[str, list[Any]]:
         """Return this member's obligations keyed by ISO date."""
         calendar = self.hass.data[DOMAIN][DATA_OBLIGATIONS].get(self._member)
-        if calendar is None:
+        if (
+            calendar is None
+            or self._member not in configured_obligation_members(self.hass)
+        ):
             return {}
         return {
             day.isoformat(): [
@@ -314,6 +335,8 @@ class FamilyMember(Entity):
                         CONF_CALENDARS: list(entry.options.get(CONF_CALENDARS, [])),
                     }
                 )
+                if dob := entry.options.get(CONF_DATE_OF_BIRTH):
+                    attributes[CONF_DATE_OF_BIRTH] = dob
                 break
         attributes.update(
             {

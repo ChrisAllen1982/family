@@ -8,7 +8,16 @@ import voluptuous as vol
 import yaml
 
 from custom_components.family.obligations import ObligationsCalendar
-from custom_components.family.const import CONF_CHILDREN, CONF_PERSON, CONF_PETS, DOMAIN
+from custom_components.family.const import (
+    CONF_CALENDARS,
+    CONF_CHILDREN,
+    CONF_ENTRY_TYPE,
+    CONF_PERSON,
+    CONF_PETS,
+    CONF_TOGETHER_DISTANCE,
+    DOMAIN,
+    ENTRY_TYPE_SETTINGS,
+)
 from custom_components.family.services import OBLIGATION_SCHEMA
 from homeassistant.helpers import entity_registry as er, selector
 from homeassistant.setup import async_setup_component
@@ -35,13 +44,13 @@ def test_add_and_clear_obligations_inclusive():
 
 
 async def test_family_member_has_obligations_calendar_entity(hass):
-    """Create a visible Home Assistant calendar entity for each family member."""
+    """Create an obligations calendar for a member with a configured calendar."""
     hass.states.async_set("person.chris", "home")
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Chris",
         data={CONF_PERSON: "person.chris"},
-        options={CONF_CHILDREN: [], CONF_PETS: []},
+        options={CONF_CHILDREN: [], CONF_PETS: [], CONF_CALENDARS: ["calendar.chris"]},
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -52,6 +61,34 @@ async def test_family_member_has_obligations_calendar_entity(hass):
     assert calendar_entity.name == "Chris obligations"
 
 
+async def test_remove_stale_obligation_calendar_on_setup(hass):
+    """Remove a previously registered calendar when the member has no calendars."""
+    hass.states.async_set("person.chris", "home")
+    member = MockConfigEntry(
+        domain=DOMAIN, title="Chris", data={CONF_PERSON: "person.chris"}
+    )
+    settings = MockConfigEntry(
+        domain=DOMAIN,
+        title="Family settings",
+        data={CONF_ENTRY_TYPE: ENTRY_TYPE_SETTINGS},
+        options={CONF_TOGETHER_DISTANCE: 50},
+    )
+    member.add_to_hass(hass)
+    settings.add_to_hass(hass)
+    registry = er.async_get(hass)
+    stale = registry.async_get_or_create(
+        "calendar",
+        DOMAIN,
+        "obligations:person.chris",
+        config_entry=settings,
+        suggested_object_id="renamed_old_obligations",
+    )
+    assert await hass.config_entries.async_setup(member.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get(stale.entity_id) is None
+    assert hass.states.get(stale.entity_id) is None
+
+
 async def test_timed_obligation_action_and_calendar_overlap(hass):
     """Preserve the interval and include it in overlapping calendar queries."""
     hass.states.async_set("person.chris", "home")
@@ -59,7 +96,7 @@ async def test_timed_obligation_action_and_calendar_overlap(hass):
         domain=DOMAIN,
         title="Chris",
         data={CONF_PERSON: "person.chris"},
-        options={CONF_CHILDREN: [], CONF_PETS: []},
+        options={CONF_CHILDREN: [], CONF_PETS: [], CONF_CALENDARS: ["calendar.chris"]},
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -201,10 +238,22 @@ async def test_next_obligation_sensors(hass, freezer):
         domain=DOMAIN,
         title="Chris",
         data={CONF_PERSON: "person.chris"},
-        options={CONF_CHILDREN: ["person.child"], CONF_PETS: []},
+        options={
+            CONF_CHILDREN: ["person.child"],
+            CONF_PETS: [],
+            CONF_CALENDARS: ["calendar.chris"],
+        },
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
+    child_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Child",
+        data={CONF_PERSON: "person.child"},
+        options={CONF_CALENDARS: ["calendar.child"]},
+    )
+    child_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(child_entry.entry_id)
     await hass.async_block_till_done()
 
     def value(entity_id):
@@ -278,6 +327,7 @@ async def test_next_obligation_sensors(hass, freezer):
     await hass.async_block_till_done()
     assert value(next_obligation) == "unknown"
 
+    await hass.config_entries.async_remove(child_entry.entry_id)
     hass.config_entries.async_update_entry(
         entry, options={CONF_CHILDREN: [], CONF_PETS: []}
     )

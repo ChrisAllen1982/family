@@ -7,15 +7,18 @@ import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import selector
+from homeassistant.helpers import config_validation as cv, selector
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_CALENDARS,
     CONF_CHILDREN,
+    CONF_DATE_OF_BIRTH,
     CONF_ENTRY_TYPE,
     CONF_NOTIFY_ENTITY,
     CONF_PERSON,
     CONF_PETS,
+    CONF_RESIDENT,
     CONF_TOGETHER_DISTANCE,
     DEFAULT_TOGETHER_DISTANCE,
     DOMAIN,
@@ -51,6 +54,8 @@ def _schema(include_person: bool) -> vol.Schema:
         fields[vol.Required(CONF_PERSON)] = PERSON_SELECTOR
     fields[vol.Optional(CONF_CHILDREN)] = PEOPLE_SELECTOR
     fields[vol.Optional(CONF_PETS)] = PEOPLE_SELECTOR
+    fields[vol.Optional(CONF_DATE_OF_BIRTH)] = selector.DateSelector()
+    fields[vol.Optional(CONF_RESIDENT, default=True)] = selector.BooleanSelector()
     fields[vol.Optional(CONF_CALENDARS)] = CALENDARS_SELECTOR
     fields[vol.Optional(CONF_NOTIFY_ENTITY)] = NOTIFY_SELECTOR
     return vol.Schema(fields)
@@ -82,7 +87,26 @@ def _validate(
         not notify_entity.startswith("notify.") or hass.states.get(notify_entity) is None
     ):
         return {CONF_NOTIFY_ENTITY: "invalid_notify_entity"}
+    if (
+        values.get(CONF_DATE_OF_BIRTH)
+        and cv.date(values[CONF_DATE_OF_BIRTH]) > dt_util.now().date()
+    ):
+        return {CONF_DATE_OF_BIRTH: "future_date_of_birth"}
     return {}
+
+
+def _options(values: dict[str, Any]) -> dict[str, Any]:
+    """Normalize relationship options for storage."""
+    options = {
+        CONF_CHILDREN: values.get(CONF_CHILDREN, []),
+        CONF_PETS: values.get(CONF_PETS, []),
+        CONF_CALENDARS: values.get(CONF_CALENDARS, []),
+        CONF_NOTIFY_ENTITY: values.get(CONF_NOTIFY_ENTITY),
+        CONF_RESIDENT: values.get(CONF_RESIDENT, True),
+    }
+    if dob := values.get(CONF_DATE_OF_BIRTH):
+        options[CONF_DATE_OF_BIRTH] = cv.date(dob).isoformat()
+    return options
 
 
 class FamilyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -106,12 +130,7 @@ class FamilyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(
                     title=state.name,
                     data={CONF_PERSON: person},
-                    options={
-                        CONF_CHILDREN: user_input.get(CONF_CHILDREN, []),
-                        CONF_PETS: user_input.get(CONF_PETS, []),
-                        CONF_CALENDARS: user_input.get(CONF_CALENDARS, []),
-                        CONF_NOTIFY_ENTITY: user_input.get(CONF_NOTIFY_ENTITY),
-                    },
+                    options=_options(user_input),
                 )
         return self.async_show_form(
             step_id="user",
@@ -167,12 +186,7 @@ class FamilyOptionsFlow(config_entries.OptionsFlow):
             if not errors:
                 return self.async_create_entry(
                     title="",
-                    data={
-                        CONF_CHILDREN: user_input.get(CONF_CHILDREN, []),
-                        CONF_PETS: user_input.get(CONF_PETS, []),
-                        CONF_CALENDARS: user_input.get(CONF_CALENDARS, []),
-                        CONF_NOTIFY_ENTITY: user_input.get(CONF_NOTIFY_ENTITY),
-                    },
+                    data=_options(user_input),
                 )
         return self.async_show_form(
             step_id="init",

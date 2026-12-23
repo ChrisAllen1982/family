@@ -14,6 +14,58 @@ get_owners:
         entity:
           domain: person
 
+get_member_free_time:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain:
+            - person
+            - group
+    include_obligations:
+      required: true
+      selector:
+        boolean:
+    hard_obligations_only:
+      default: false
+      selector:
+        boolean:
+    start:
+      required: true
+      selector:
+        datetime:
+    end:
+      selector:
+        datetime:
+    duration:
+      selector:
+        duration:
+
+get_member_events:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain:
+            - person
+            - group
+    include_obligations:
+      required: true
+      selector:
+        boolean:
+    start:
+      required: true
+      selector:
+        datetime:
+    end:
+      selector:
+        datetime:
+    duration:
+      selector:
+        duration:
+
 notify:
   fields:
     message:

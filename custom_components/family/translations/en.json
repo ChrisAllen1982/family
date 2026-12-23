@@ -7,6 +7,8 @@
           "person": "Person",
           "children": "Children",
           "pets": "Pets",
+          "date_of_birth": "Date of birth",
+          "resident": "Resident by default",
           "calendars": "Calendars",
           "notify_entity": "Notification entity"
         }
@@ -17,6 +19,7 @@
       "invalid_notify_entity": "Select an existing notification entity.",
       "invalid_calendar": "Select existing calendar entities.",
       "invalid_distance": "Enter a finite distance.",
+      "future_date_of_birth": "Date of birth cannot be in the future.",
       "self_reference": "A person cannot be their own child or pet."
     },
     "abort": {
@@ -41,6 +44,62 @@
         "entity_id": {
           "name": "Pet",
           "description": "The person entity representing the pet."
+        }
+      }
+    },
+    "get_member_free_time": {
+      "name": "Get member free time",
+      "description": "Get periods when a family member has no events.",
+      "fields": {
+        "entity_id": {
+          "name": "Family member or group",
+          "description": "The person or Family group whose free time should be returned."
+        },
+        "include_obligations": {
+          "name": "Include obligations",
+          "description": "Treat the member's obligations as busy time."
+        },
+        "hard_obligations_only": {
+          "name": "Hard obligations only",
+          "description": "Exclude soft obligations when including obligations."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Start of the time range."
+        },
+        "end": {
+          "name": "End",
+          "description": "End of the time range; provide either end or duration."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Length of the time range; provide either duration or end."
+        }
+      }
+    },
+    "get_member_events": {
+      "name": "Get member events",
+      "description": "Get events from a family member's calendars.",
+      "fields": {
+        "entity_id": {
+          "name": "Family member or group",
+          "description": "The person or Family group whose events should be returned."
+        },
+        "include_obligations": {
+          "name": "Include obligations",
+          "description": "Include events from the member's obligations calendar."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Start of the time range."
+        },
+        "end": {
+          "name": "End",
+          "description": "End of the time range; provide either end or duration."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Length of the time range; provide either duration or end."
         }
       }
     },
@@ -126,6 +185,9 @@
     }
   },
   "exceptions": {
+    "calendar_not_configured": {
+      "message": "No calendars are configured for {entity_id}."
+    },
     "missing_configured_person": {
       "message": "This Family entry has no configured person. Remove the invalid entry and add it again if needed."
     },
@@ -140,6 +202,8 @@
         "data": {
           "children": "Children",
           "pets": "Pets",
+          "date_of_birth": "Date of birth",
+          "resident": "Resident by default",
           "calendars": "Calendars",
           "notify_entity": "Notification entity",
           "together_distance": "Together distance (metres)"
@@ -151,6 +215,7 @@
       "invalid_notify_entity": "Select an existing notification entity.",
       "invalid_calendar": "Select existing calendar entities.",
       "invalid_distance": "Enter a finite distance.",
+      "future_date_of_birth": "Date of birth cannot be in the future.",
       "self_reference": "A person cannot be their own child or pet."
     }
   }

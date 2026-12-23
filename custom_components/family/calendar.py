@@ -3,26 +3,30 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_FRIENDLY_NAME
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_platform
+from homeassistant.helpers import entity_platform, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback, EntityPlatform
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    DATA_MEMBERS,
     DATA_OBLIGATIONS,
     DOMAIN,
     SIGNAL_MEMBERS_UPDATED,
     SIGNAL_OBLIGATIONS_UPDATED,
 )
-from .obligations import ObligationsCalendar, TimedObligation
+from .family import member_device_info
+from .obligations import (
+    TimedObligation,
+    configured_obligation_members,
+    obligation_interval,
+)
 
 UNIQUE_ID_PREFIX = "obligations:"
 
@@ -32,7 +36,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up an obligations calendar for each family member."""
+    """Set up obligations calendars for members with configured calendars."""
     manager = ObligationsCalendarManager(
         hass, entry, entity_platform.async_get_current_platform()
     )
@@ -67,15 +71,25 @@ class ObligationsCalendarManager:
     async def async_update(self) -> None:
         """Add and remove obligation calendar entities."""
         async with self._lock:
-            members: set[str] = set()
-            for entry_members in self.hass.data[DOMAIN][DATA_MEMBERS].values():
-                members.update(entry_members)
-
-            calendars = self.hass.data[DOMAIN][DATA_OBLIGATIONS]
-            for member in members - calendars.keys():
-                calendars[member] = ObligationsCalendar()
-            for member in calendars.keys() - members:
-                calendars.pop(member, None)
+            members = configured_obligation_members(self.hass)
+            configured = configured_obligation_members(self.hass, active_only=False)
+            desired_ids = {f"{UNIQUE_ID_PREFIX}{member}" for member in members}
+            registry = er.async_get(self.hass)
+            for registered in er.async_entries_for_config_entry(
+                registry, self.entry.entry_id
+            ):
+                if (
+                    registered.domain == "calendar"
+                    and registered.platform == DOMAIN
+                    and registered.unique_id.startswith(UNIQUE_ID_PREFIX)
+                    and registered.unique_id not in desired_ids
+                ):
+                    entity = self.platform.entities.get(registered.entity_id)
+                    member = registered.unique_id.removeprefix(UNIQUE_ID_PREFIX)
+                    if member not in configured:
+                        registry.async_remove(registered.entity_id)
+                    if entity is not None:
+                        await entity.async_remove(force_remove=True)
 
             new_members = members - self._members
             if new_members:
@@ -88,14 +102,6 @@ class ObligationsCalendarManager:
                         for member in sorted(new_members)
                     ]
                 )
-
-            removed_members = self._members - members
-            for member in removed_members:
-                entity = self.platform.entities.get(
-                    f"calendar.{member.split('.', 1)[1]}_obligations"
-                )
-                if entity is not None:
-                    await entity.async_remove(force_remove=True)
 
             self._members = members
 
@@ -117,6 +123,7 @@ class FamilyObligationsCalendar(CalendarEntity):
         )
         self._attr_name = f"{name} obligations"
         self._attr_unique_id = f"{UNIQUE_ID_PREFIX}{member}"
+        self._attr_device_info = member_device_info(hass, member)
         self.entity_id = f"calendar.{suffix}_obligations"
 
     async def async_added_to_hass(self) -> None:
@@ -144,16 +151,17 @@ class FamilyObligationsCalendar(CalendarEntity):
         ]
 
     def _event(self, day: date, obligation: Any) -> CalendarEvent:
+        start, end = obligation_interval(day, obligation)
         if isinstance(obligation, TimedObligation):
             return CalendarEvent(
-                start=obligation.start,
-                end=obligation.end,
+                start=start,
+                end=end,
                 summary=obligation.summary,
                 uid=f"{self._member}:{obligation.start.isoformat()}:{obligation.summary}",
             )
         return CalendarEvent(
-            start=day,
-            end=day + timedelta(days=1),
+            start=start,
+            end=end,
             summary=str(obligation),
             uid=f"{self._member}:{day.isoformat()}:{str(obligation)}",
         )

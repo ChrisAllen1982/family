@@ -3,12 +3,29 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
+from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from .const import CONF_CALENDARS, CONF_PERSON, DATA_MEMBERS, DOMAIN
+
 ObligationType = Literal["hard", "soft"]
+
+
+def configured_obligation_members(
+    hass: HomeAssistant, *, active_only: bool = True
+) -> set[str]:
+    """Return members with at least one configured calendar."""
+    active_entries = hass.data[DOMAIN][DATA_MEMBERS]
+    return {
+        entry.data[CONF_PERSON]
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if (not active_only or entry.entry_id in active_entries)
+        and entry.data.get(CONF_PERSON)
+        and entry.options.get(CONF_CALENDARS)
+    }
 
 
 @dataclass(frozen=True)
@@ -19,6 +36,15 @@ class TimedObligation:
     end: datetime
     summary: str
     obligation_type: ObligationType = "hard"
+
+
+def obligation_interval(
+    day: date, obligation: Any
+) -> tuple[date | datetime, date | datetime]:
+    """Return a timed obligation's interval or an all-day legacy interval."""
+    if isinstance(obligation, TimedObligation):
+        return obligation.start, obligation.end
+    return day, day + timedelta(days=1)
 
 
 def _as_date(value: date | datetime | str) -> date:

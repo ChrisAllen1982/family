@@ -19,11 +19,81 @@ directional and do not modify the native Person configuration. If an entity ID
 changes, update the affected Family configuration; recreate the entry if the
 configured person's own ID changes.
 
+Optionally set a child's date of birth on their own Family entry. Linked
+children without their own entry have no configured date of birth. A configured
+date also appears on their `family` entity.
+
+Family maintains `group.parents`, `group.children`, `group.pets`,
+`group.residents`, `group.adults`, and `group.resident_adults` containing the
+original `person` entities. Parents have at least one configured child. Adults
+are people who are not configured as children or pets, plus children with a
+configured date of birth who are aged 16 or older. `group.resident_adults`
+contains only adults whose resident switch is on. Membership updates at local
+midnight as well as when configuration changes. The group IDs must not already
+be in use.
+
+Each non-pet member has a `switch.<name>_resident` switch controlling their
+inclusion in residents. It defaults to on, or to the **Resident by default**
+setting on the member's own entry. Changes to the default apply until the
+switch is changed manually. The switch restores its last state across restarts
+and settings reloads. Pets are always residents and do not have a resident
+switch, even if they also have another role.
+
 Optionally select one or more existing `calendar` entities for each person's
 Family entry. The associated entity IDs appear in the `calendars` attribute of
 their `family` entity. Use **Configure** to change or clear the selection;
 people referenced only as children or pets need their own entry to associate
-calendars. Family does not modify calendars or combine their events.
+calendars. Family does not modify those calendars.
+
+Use `family.get_member_events` to query a member's configured calendars. Provide
+the person's entity ID, `start`, `include_obligations`, and exactly one of
+`end` or `duration`. Times without a timezone use the Home Assistant local
+timezone; duration uses Home Assistant's duration format. Events overlapping
+the start-inclusive, end-exclusive interval are returned chronologically in
+`events`, with `calendar` identifying each source. All-day event dates and
+other event fields use the `calendar.get_events` response format. The member
+must be in a loaded Family configuration. A member without configured calendars
+has no events and is free for the entire requested period, even when obligations
+are included. If a selected calendar is unavailable, the action reports an error
+instead of returning an incomplete list.
+
+```yaml
+- action: family.get_member_events
+  data:
+    entity_id: person.chris
+    start: "2026-12-23 09:00:00"
+    duration:
+      hours: 24
+    include_obligations: true
+  response_variable: member_events
+```
+
+`family.get_member_free_time` accepts the same member, time range, and
+`include_obligations` fields. It returns `free_time`, a chronologically sorted
+list of `start` and `end` ISO datetimes in Home Assistant's local timezone.
+These are the gaps between overlapping events within the requested interval.
+Set `hard_obligations_only: true` to ignore soft obligations while including
+hard ones; it defaults to false and has no effect when obligations are excluded.
+Untyped legacy obligations count as hard. As with the event query, an unavailable
+calendar produces an error rather than potentially incorrect free time.
+
+Both actions also accept a Family group (for example `group.residents`) as
+`entity_id`. A group response contains `members`, a mapping from each person
+entity ID to that person's usual `events` or `free_time` result. An empty group
+returns `{"members": {}}`; free time is calculated separately for each member.
+Other Home Assistant groups are not supported. If any member's query fails, the
+action reports the error rather than returning partial results.
+
+```yaml
+- action: family.get_member_free_time
+  data:
+    entity_id: person.chris
+    start: "2026-12-23 09:00:00"
+    end: "2026-12-23 17:00:00"
+    include_obligations: true
+    hard_obligations_only: true
+  response_variable: free_time
+```
 
 The former `sensor.<name>_family` entities are removed. Update any automations
 or templates using them to use the corresponding `family.<name>` attributes.
@@ -35,6 +105,8 @@ Family entry, including selected children and pets. For example, `family.chris`
 mirrors the state and attributes of `person.chris`. Its
 `nearby_family_members` attribute lists other specified person entity IDs within
 the shared distance, including people without a direct relationship.
+The family entity, obligation sensors, and (where applicable) obligation calendar
+and resident switch are grouped under that member's device in Family settings.
 
 If that person's GPS location is missing, their state still mirrors the original
 person and `nearby_family_members` is `null`. Other members without a usable
@@ -127,8 +199,11 @@ entry and add it again if needed. Other valid Family entries are unaffected.
 
 ## Obligations
 
-Each configured family member has a `calendar.<name>_obligations` entity visible
-on the Calendars tab. Obligations appear as timed events with a start and end.
+Each family member with at least one configured calendar has a
+`calendar.<name>_obligations` entity visible on the Calendars tab. Members need
+their own Family entry with a calendar to add obligations. Clearing their last
+configured calendar deletes their existing obligations and removes the
+obligations calendar. Obligations appear as timed events with a start and end.
 Use `family.add_obligation` to add an obligation and
 `family.clear_obligations` to remove obligations from an inclusive date range:
 
@@ -153,8 +228,9 @@ after the start. `obligation_type` can be `hard` or `soft` and defaults to
 `sensor.<name>_next_hard_obligation` and `sensor.<name>_next_obligation`
 timestamp sensors. The first shows the start of the earliest ongoing or upcoming
 hard obligation; the second includes both hard and soft obligations. Each is
-`unknown` when none exists, and an ongoing event remains selected until it
-ends. The former soft-only sensor is removed; update any automations using it.
+`unknown` when none exists or no calendar is configured, and an ongoing event
+remains selected until it ends. The former soft-only sensor is removed; update
+any automations using it.
 Clearing uses the obligation's local start date. Update existing
 automations to replace the `date` field with `start` and `end`. Obligations are
 stored in memory and do not survive a Home Assistant restart.

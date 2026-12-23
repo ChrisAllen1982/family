@@ -20,7 +20,8 @@ from .const import (
     SIGNAL_MEMBERS_UPDATED,
     SIGNAL_OBLIGATIONS_UPDATED,
 )
-from .obligations import ObligationsCalendar, TimedObligation
+from .family import member_device_info
+from .obligations import TimedObligation, configured_obligation_members
 
 UNIQUE_ID_PREFIX = "next_obligation:"
 SensorKind = Literal["hard", "all"]
@@ -65,9 +66,6 @@ class ObligationSensorManager:
             members: set[str] = set()
             for entry_members in self.hass.data[DOMAIN][DATA_MEMBERS].values():
                 members.update(entry_members)
-            calendars = self.hass.data[DOMAIN][DATA_OBLIGATIONS]
-            for member in members - calendars.keys():
-                calendars[member] = ObligationsCalendar()
             desired_ids = {
                 f"{UNIQUE_ID_PREFIX}{member}:{kind}"
                 for member in members
@@ -117,6 +115,7 @@ class NextObligationSensor(SensorEntity):
         qualifier = "hard " if kind == "hard" else ""
         self._attr_name = f"{name} next {qualifier}obligation"
         self._attr_unique_id = f"{UNIQUE_ID_PREFIX}{member}:{kind}"
+        self._attr_device_info = member_device_info(hass, member)
         self.entity_id = f"sensor.{suffix}_next_{qualifier.replace(' ', '_')}obligation"
 
     async def async_added_to_hass(self) -> None:
@@ -161,6 +160,7 @@ class NextObligationSensor(SensorEntity):
                 and dt_util.as_utc(obligation.end) > now
             )
             if calendar is not None
+            and self._member in configured_obligation_members(self.hass)
             else ()
         )
         next_obligation = min(
