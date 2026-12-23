@@ -9,8 +9,10 @@ Home Assistant configuration's `custom_components` directory, then restart.
 
 Add the Family integration from **Settings > Devices & services**. Choose an
 existing person and select their children and pets, which must also be existing
-`person` entities. Add another Family entry for each person you want to configure.
-Use **Configure** on an entry to change or clear its relationships.
+`person` entities. Family automatically creates an entry for each selected
+person. Use **Configure** on their entry to change or clear their relationships
+and other settings. Automatically created entries remain if the person is
+removed from a relationship; remove the entry manually if it is no longer needed.
 
 Each configured person's `family` entity has `person`, `children`, and `pets`
 attributes containing entity IDs for use in templates and automations. Its state
@@ -19,8 +21,12 @@ directional and do not modify the native Person configuration. If an entity ID
 changes, update the affected Family configuration; recreate the entry if the
 configured person's own ID changes.
 
-Optionally set a child's date of birth on their own Family entry. Linked
-children without their own entry have no configured date of birth. A configured
+Each person's entry also has `group.<person>_children` and
+`group.<person>_pets`, containing their selected `person` entities. Both
+groups remain available when empty and update when relationships change. If
+an entity ID is already in use, Home Assistant assigns a different ID.
+
+Optionally set a child's date of birth on their own Family entry. A configured
 date also appears on their `family` entity.
 
 Family maintains `group.parents`, `group.children`, `group.pets`,
@@ -41,9 +47,8 @@ switch, even if they also have another role.
 
 Optionally select one or more existing `calendar` entities for each person's
 Family entry. The associated entity IDs appear in the `calendars` attribute of
-their `family` entity. Use **Configure** to change or clear the selection;
-people referenced only as children or pets need their own entry to associate
-calendars. Family does not modify those calendars.
+their `family` entity. Use **Configure** on their entry to change or clear the
+selection. Family does not modify those calendars.
 
 Use `family.get_member_events` to query a member's configured calendars. Provide
 the person's entity ID, `start`, `include_obligations`, and exactly one of
@@ -77,7 +82,8 @@ hard ones; it defaults to false and has no effect when obligations are excluded.
 Untyped legacy obligations count as hard. As with the event query, an unavailable
 calendar produces an error rather than potentially incorrect free time.
 
-Both actions also accept a Family group (for example `group.residents`) as
+Both actions also accept a Family group (for example `group.residents` or
+`group.chris_children`) as
 `entity_id`. A group response contains `members`, a mapping from each person
 entity ID to that person's usual `events` or `free_time` result. An empty group
 returns `{"members": {}}`; free time is calculated separately for each member.
@@ -106,7 +112,8 @@ mirrors the state and attributes of `person.chris`. Its
 `nearby_family_members` attribute lists other specified person entity IDs within
 the shared distance, including people without a direct relationship.
 The family entity, obligation sensors, and (where applicable) obligation calendar
-and resident switch are grouped under that member's device in Family settings.
+and resident switch are grouped under that member's device and Family entry.
+Shared groups are listed under Family settings.
 
 If that person's GPS location is missing, their state still mirrors the original
 person and `nearby_family_members` is `null`. Other members without a usable
@@ -145,8 +152,7 @@ entity; pets are represented by person entities in Family.
 ## Family notifications
 
 Optionally select an existing **notify entity** on each person's Family entry.
-Clear the field to remove it. Only people with their own Family entry can have
-a notification destination; linked children or pets need their own entry.
+Clear the field to remove it.
 
 Use `family.notify` to send to every loaded entry with a notification entity,
 or set `member` to a configured `person` entity to notify just that person.

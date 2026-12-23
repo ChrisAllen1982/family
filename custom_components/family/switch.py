@@ -12,7 +12,13 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dis
 from homeassistant.helpers.entity_platform import AddEntitiesCallback, EntityPlatform
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import DATA_RESIDENCE, DOMAIN, SIGNAL_MEMBERS_UPDATED, SIGNAL_RESIDENCE_UPDATED
+from .const import (
+    CONF_PERSON,
+    DATA_RESIDENCE,
+    DOMAIN,
+    SIGNAL_MEMBERS_UPDATED,
+    SIGNAL_RESIDENCE_UPDATED,
+)
 from .family import member_device_info
 from .groups import non_pets, resident_default
 
@@ -50,7 +56,7 @@ class ResidenceManager:
 
     async def async_update(self) -> None:
         async with self._lock:
-            members = non_pets(self.hass)
+            members = non_pets(self.hass) & {self.entry.data[CONF_PERSON]}
             desired = {f"{UNIQUE_ID_PREFIX}{member}" for member in members}
             registry = er.async_get(self.hass)
             for registered in er.async_entries_for_config_entry(

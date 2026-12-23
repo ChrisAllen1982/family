@@ -14,6 +14,7 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_PERSON,
     DATA_MEMBERS,
     DATA_OBLIGATIONS,
     DOMAIN,
@@ -66,6 +67,7 @@ class ObligationSensorManager:
             members: set[str] = set()
             for entry_members in self.hass.data[DOMAIN][DATA_MEMBERS].values():
                 members.update(entry_members)
+            members &= {self.entry.data[CONF_PERSON]}
             desired_ids = {
                 f"{UNIQUE_ID_PREFIX}{member}:{kind}"
                 for member in members

@@ -142,6 +142,14 @@ class FamilyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, discovery_info: dict[str, Any]
     ) -> config_entries.ConfigFlowResult:
         """Create default shared settings for existing and new installations."""
+        if person := discovery_info.get(CONF_PERSON):
+            await self.async_set_unique_id(person)
+            self._abort_if_unique_id_configured()
+            state = self.hass.states.get(person)
+            name = state.name if state else person.split(".", 1)[1]
+            return self.async_create_entry(
+                title=name, data={CONF_PERSON: person}, options=_options({})
+            )
         await self.async_set_unique_id(ENTRY_TYPE_SETTINGS)
         self._abort_if_unique_id_configured()
         return self.async_create_entry(

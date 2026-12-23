@@ -246,14 +246,14 @@ async def test_next_obligation_sensors(hass, freezer):
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    child_entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Child",
-        data={CONF_PERSON: "person.child"},
-        options={CONF_CALENDARS: ["calendar.child"]},
+    await hass.async_block_till_done()
+    child_entry = next(
+        entry for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.data.get(CONF_PERSON) == "person.child"
     )
-    child_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(child_entry.entry_id)
+    hass.config_entries.async_update_entry(
+        child_entry, options={CONF_CALENDARS: ["calendar.child"]}
+    )
     await hass.async_block_till_done()
 
     def value(entity_id):

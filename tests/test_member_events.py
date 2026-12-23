@@ -66,18 +66,20 @@ async def configure_member_calendar(hass, member, entry=None):
     calendar_id = f"calendar.{member.split('.')[1]}_source"
     await hass.data[DATA_COMPONENT].async_add_entities([EventCalendar(calendar_id, [])])
     if entry is None:
-        entry = MockConfigEntry(
-            domain=DOMAIN,
-            title=member,
-            data={CONF_PERSON: member},
-            options={CONF_CALENDARS: [calendar_id]},
+        entry = next(
+            (item for item in hass.config_entries.async_entries(DOMAIN)
+             if item.data.get(CONF_PERSON) == member),
+            None,
         )
-        entry.add_to_hass(hass)
-        assert await hass.config_entries.async_setup(entry.entry_id)
-    else:
-        hass.config_entries.async_update_entry(
-            entry, options={**entry.options, CONF_CALENDARS: [calendar_id]}
-        )
+        if entry is None:
+            entry = MockConfigEntry(
+                domain=DOMAIN, title=member, data={CONF_PERSON: member}
+            )
+            entry.add_to_hass(hass)
+            assert await hass.config_entries.async_setup(entry.entry_id)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_CALENDARS: [calendar_id]}
+    )
     await hass.async_block_till_done()
     return entry
 
@@ -538,6 +540,7 @@ async def test_family_group_returns_each_members_events_and_free_time(hass):
     for group, members in (
         ("parents", {"person.parent"}),
         ("children", {"person.child"}),
+        ("parent_children", {"person.child"}),
         ("adults", {"person.parent"}),
         ("resident_adults", {"person.parent"}),
     ):
@@ -565,6 +568,7 @@ async def test_family_group_returns_each_members_events_and_free_time(hass):
     }
     assert (await query(hass, entity_id="group.pets")) == {"members": {}}
     assert (await free_time(hass, entity_id="group.pets")) == {"members": {}}
+    assert (await free_time(hass, entity_id="group.parent_pets")) == {"members": {}}
 
 
 async def test_group_query_rejects_non_family_groups_and_partial_failures(hass):

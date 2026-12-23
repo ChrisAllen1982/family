@@ -16,6 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback, EntityPla
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_PERSON,
     DATA_OBLIGATIONS,
     DOMAIN,
     SIGNAL_MEMBERS_UPDATED,
@@ -71,8 +72,11 @@ class ObligationsCalendarManager:
     async def async_update(self) -> None:
         """Add and remove obligation calendar entities."""
         async with self._lock:
-            members = configured_obligation_members(self.hass)
-            configured = configured_obligation_members(self.hass, active_only=False)
+            own_member = {self.entry.data[CONF_PERSON]}
+            members = configured_obligation_members(self.hass) & own_member
+            configured = (
+                configured_obligation_members(self.hass, active_only=False) & own_member
+            )
             desired_ids = {f"{UNIQUE_ID_PREFIX}{member}" for member in members}
             registry = er.async_get(self.hass)
             for registered in er.async_entries_for_config_entry(

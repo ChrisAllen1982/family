@@ -80,9 +80,10 @@ class FamilyManager:
     async def async_update(self) -> None:
         """Add and remove entities to match the current family members."""
         async with self._lock:
-            members: set[str] = set()
+            all_members: set[str] = set()
             for entry_members in self.hass.data[DOMAIN][DATA_MEMBERS].values():
-                members.update(entry_members)
+                all_members.update(entry_members)
+            members = {self.entry.data[CONF_PERSON]} & all_members
             desired_ids = {f"{UNIQUE_ID_PREFIX}{member}" for member in members}
             registry = er.async_get(self.hass)
             for registered in er.async_entries_for_config_entry(
@@ -111,7 +112,10 @@ class FamilyManager:
             new_members = members - self._members
             if new_members:
                 await self.platform.async_add_entities(
-                    [FamilyMember(self.hass, member, members) for member in sorted(new_members)]
+                    [
+                        FamilyMember(self.hass, member, all_members)
+                        for member in sorted(new_members)
+                    ]
                 )
             for member in self._members & members:
                 entity_id = registry.async_get_entity_id(
@@ -120,7 +124,7 @@ class FamilyManager:
                 if entity_id and isinstance(
                     entity := self.platform.entities.get(entity_id), FamilyMember
                 ):
-                    entity.update_members(members)
+                    entity.update_members(all_members)
             self._members = members
 
     def clear_obligations(

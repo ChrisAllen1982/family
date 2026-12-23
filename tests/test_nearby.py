@@ -163,10 +163,10 @@ async def test_membership_changes_remove_only_unreferenced_people(hass):
         "require_restart": False
     }
     await hass.async_block_till_done()
-    assert _nearby(hass, "person.child") is None
+    assert _nearby(hass, "person.child") is not None
     assert _nearby(hass, "person.other") is None
     assert _nearby(hass, "person.pet").attributes["nearby_family_members"] == [
-        "person.parent"
+        "person.child", "person.parent"
     ]
 
 

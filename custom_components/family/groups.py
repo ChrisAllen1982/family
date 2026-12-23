@@ -1,13 +1,13 @@
 """Maintain groups of family members."""
 
 from datetime import date, datetime
-from inspect import signature
 
-from homeassistant.components.group.entity import Group
+from homeassistant.components.group.entity import Group, async_get_component
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
@@ -54,6 +54,72 @@ def resident_default(hass: HomeAssistant, person: str) -> bool:
     return True
 
 
+class MemberGroups:
+    """Own relationship groups for a person's Family entry."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.groups: dict[str, Group] = {}
+
+    async def async_setup(self) -> None:
+        member = self.entry.data[CONF_PERSON]
+        state = self.hass.states.get(member)
+        person_name = state.name if state else member.split(".", 1)[1]
+        device = dr.async_get(self.hass).async_get_or_create(
+            config_entry_id=self.entry.entry_id,
+            identifiers={(DOMAIN, member)},
+            name=person_name,
+        )
+        registry = er.async_get(self.hass)
+        suffix = member.split(".", 1)[1]
+        for kind in (CONF_CHILDREN, CONF_PETS):
+            registered = registry.async_get_or_create(
+                "group",
+                "group",
+                f"family:{member}:{kind}",
+                config_entry=self.entry,
+                device_id=device.id,
+                suggested_object_id=f"{suffix}_{kind}",
+            )
+            if registered.disabled_by:
+                continue
+            group = Group.async_create_group_entity(
+                self.hass,
+                f"{person_name} {kind}",
+                created_by_service=True,
+                entity_ids=self.entry.options.get(kind, []),
+                icon=None,
+                mode=None,
+                object_id=f"{suffix}_{kind}",
+                order=None,
+            )
+            group._attr_unique_id = registered.unique_id
+            group.entity_id = registered.entity_id
+            await async_get_component(self.hass).async_add_entities([group])
+            registry.async_update_entity(
+                group.entity_id, config_entry_id=self.entry.entry_id, device_id=device.id
+            )
+            self.groups[kind] = group
+        self.entry.async_on_unload(
+            async_dispatcher_connect(self.hass, SIGNAL_MEMBERS_UPDATED, self.update)
+        )
+        self.update()
+
+    @callback
+    def update(self) -> None:
+        """Refresh relationship membership when options change."""
+        for kind, group in self.groups.items():
+            group.async_update_tracked_entity_ids(
+                sorted(self.entry.options.get(kind, []))
+            )
+
+    async def async_unload(self) -> None:
+        """Remove the groups belonging to this entry."""
+        for group in self.groups.values():
+            await group.async_remove()
+
+
 class FamilyGroups:
     """Own and update the integration's Home Assistant groups."""
 
@@ -67,18 +133,25 @@ class FamilyGroups:
         registry = er.async_get(self.hass)
         for name in GROUP_NAMES:
             entity_id = f"group.{name}"
-            if self.hass.states.get(entity_id) or registry.async_get(entity_id):
+            registered = registry.async_get(entity_id)
+            owned = registered and (registered.platform, registered.unique_id) == (
+                "group", f"family:{name}"
+            )
+            state = self.hass.states.get(entity_id)
+            if (state and (not owned or state.state != STATE_UNAVAILABLE)) or (
+                registered and not owned
+            ):
                 raise ConfigEntryError(
                     f"Cannot create {entity_id}: an entity with that ID already exists"
                 )
-        # Home Assistant added a required context parameter to group creation.
-        context_kwargs = (
-            {"context": None}
-            if "context" in signature(Group.async_create_group).parameters
-            else {}
-        )
         for name in GROUP_NAMES:
-            self.groups[name] = await Group.async_create_group(
+            registered_id = registry.async_get_entity_id(
+                "group", "group", f"family:{name}"
+            )
+            registered = registry.async_get(registered_id) if registered_id else None
+            if registered and registered.disabled_by:
+                continue
+            group = Group.async_create_group_entity(
                 self.hass,
                 name.title(),
                 created_by_service=True,
@@ -87,8 +160,15 @@ class FamilyGroups:
                 mode=None,
                 object_id=name,
                 order=None,
-                **context_kwargs,
             )
+            group._attr_unique_id = f"family:{name}"
+            if registered_id:
+                group.entity_id = registered_id
+            await async_get_component(self.hass).async_add_entities([group])
+            registry.async_update_entity(
+                group.entity_id, config_entry_id=self.entry.entry_id
+            )
+            self.groups[name] = group
         self.entry.async_on_unload(
             async_dispatcher_connect(self.hass, SIGNAL_MEMBERS_UPDATED, self.update)
         )
@@ -145,7 +225,8 @@ class FamilyGroups:
             ("adults", adults),
             ("resident_adults", adults & residents),
         ):
-            self.groups[name].async_update_tracked_entity_ids(sorted(members))
+            if group := self.groups.get(name):
+                group.async_update_tracked_entity_ids(sorted(members))
 
     async def async_unload(self) -> None:
         """Remove only the groups created by this integration."""

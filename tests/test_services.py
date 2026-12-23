@@ -19,6 +19,13 @@ from custom_components.family.const import CONF_CHILDREN, CONF_PERSON, CONF_PETS
 
 
 async def _add_family(hass, person, *, children=(), pets=()):
+    for existing in hass.config_entries.async_entries(DOMAIN):
+        if existing.data.get(CONF_PERSON) == person:
+            hass.config_entries.async_update_entry(
+                existing, options={CONF_CHILDREN: list(children), CONF_PETS: list(pets)}
+            )
+            await hass.async_block_till_done()
+            return existing
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=person,
@@ -27,6 +34,7 @@ async def _add_family(hass, person, *, children=(), pets=()):
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
     return entry
 
 
