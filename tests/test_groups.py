@@ -1,8 +1,10 @@
 """Tests for family groups and residence switches."""
 
 from datetime import datetime
+from inspect import signature
 
 from homeassistant import config_entries
+from homeassistant.components.group.entity import Group
 from homeassistant.core import State
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -38,6 +40,24 @@ async def add_entry(hass, person, options=None):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
+
+
+async def test_groups_support_required_creation_context(hass, monkeypatch):
+    create_group = Group.async_create_group
+    contexts = []
+
+    async def create_group_with_context(hass, name, *, context, **kwargs):
+        contexts.append(context)
+        if "context" in signature(create_group).parameters:
+            kwargs["context"] = context
+        return await create_group(hass, name, **kwargs)
+
+    monkeypatch.setattr(Group, "async_create_group", staticmethod(create_group_with_context))
+    hass.states.async_set("person.parent", "home")
+    await add_entry(hass, "person.parent")
+
+    assert contexts == [None] * 6
+    assert members(hass, "residents") == {"person.parent"}
 
 
 async def test_groups_residence_and_relationship_updates(hass):

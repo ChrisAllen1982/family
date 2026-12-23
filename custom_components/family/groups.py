@@ -1,6 +1,7 @@
 """Maintain groups of family members."""
 
 from datetime import date, datetime
+from inspect import signature
 
 from homeassistant.components.group.entity import Group
 from homeassistant.config_entries import ConfigEntry
@@ -70,6 +71,12 @@ class FamilyGroups:
                 raise ConfigEntryError(
                     f"Cannot create {entity_id}: an entity with that ID already exists"
                 )
+        # Home Assistant added a required context parameter to group creation.
+        context_kwargs = (
+            {"context": None}
+            if "context" in signature(Group.async_create_group).parameters
+            else {}
+        )
         for name in GROUP_NAMES:
             self.groups[name] = await Group.async_create_group(
                 self.hass,
@@ -80,6 +87,7 @@ class FamilyGroups:
                 mode=None,
                 object_id=name,
                 order=None,
+                **context_kwargs,
             )
         self.entry.async_on_unload(
             async_dispatcher_connect(self.hass, SIGNAL_MEMBERS_UPDATED, self.update)
