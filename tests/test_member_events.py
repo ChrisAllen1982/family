@@ -739,7 +739,7 @@ async def test_clear_last_calendar_deletes_obligations_and_renamed_entity(hass):
     assert hass.states.get("calendar.renamed_parent") is None
     assert "person.parent" not in hass.data[DOMAIN][DATA_OBLIGATIONS]
     assert hass.states.get("family.parent").attributes["obligations"] == {}
-    assert hass.states.get("sensor.parent_next_obligation").state == "unknown"
+    assert hass.states.get("sensor.parent_next_obligation") is None
     assert await query(hass, include_obligations=True) == {"events": []}
     assert intervals(
         await free_time(hass, include_obligations=True, hard_obligations_only=True)

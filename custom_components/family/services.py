@@ -342,7 +342,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
         manager = hass.data[DOMAIN].get("groups")
         groups = list(manager.groups.values()) if manager is not None else []
         for member_groups in hass.data[DOMAIN]["member_groups"].values():
-            groups.extend(member_groups.groups.values())
+            groups.extend(
+                group for kind, group in member_groups.groups.items()
+                if kind != CONF_CALENDARS
+            )
         group = next(
             (group for group in groups if group.entity_id == target), None
         )

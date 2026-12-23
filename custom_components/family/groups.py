@@ -1,5 +1,6 @@
 """Maintain groups of family members."""
 
+import asyncio
 from datetime import date, datetime
 
 from homeassistant.components.group.entity import Group, async_get_component
@@ -13,6 +14,7 @@ from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_CALENDARS,
     CONF_CHILDREN,
     CONF_DATE_OF_BIRTH,
     CONF_PERSON,
@@ -55,14 +57,36 @@ def resident_default(hass: HomeAssistant, person: str) -> bool:
 
 
 class MemberGroups:
-    """Own relationship groups for a person's Family entry."""
+    """Own groups for a person's Family entry."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
         self.groups: dict[str, Group] = {}
+        self._lock = asyncio.Lock()
+        self._unloading = False
 
     async def async_setup(self) -> None:
+        self.entry.async_on_unload(
+            async_dispatcher_connect(self.hass, SIGNAL_MEMBERS_UPDATED, self.schedule_update)
+        )
+        await self.async_update()
+
+    @callback
+    def schedule_update(self) -> None:
+        """Schedule group reconciliation when configuration changes."""
+        self.entry.async_create_task(
+            self.hass, self.async_update(), "Update family member groups"
+        )
+
+    async def async_update(self) -> None:
+        """Create, remove, and update the member's groups."""
+        async with self._lock:
+            if self._unloading:
+                return
+            await self._async_update_groups()
+
+    async def _async_update_groups(self) -> None:
         member = self.entry.data[CONF_PERSON]
         state = self.hass.states.get(member)
         person_name = state.name if state else member.split(".", 1)[1]
@@ -73,11 +97,25 @@ class MemberGroups:
         )
         registry = er.async_get(self.hass)
         suffix = member.split(".", 1)[1]
-        for kind in (CONF_CHILDREN, CONF_PETS):
+        for kind in (CONF_CHILDREN, CONF_PETS, CONF_CALENDARS):
+            unique_id = f"family:{member}:{kind}"
+            if kind == CONF_CALENDARS and not self.entry.options.get(kind):
+                group = self.groups.pop(kind, None)
+                entity_id = registry.async_get_entity_id("group", "group", unique_id)
+                if entity_id:
+                    registry.async_remove(entity_id)
+                if group:
+                    await group.async_remove()
+                continue
+            if group := self.groups.get(kind):
+                group.async_update_tracked_entity_ids(
+                    sorted(self.entry.options.get(kind, []))
+                )
+                continue
             registered = registry.async_get_or_create(
                 "group",
                 "group",
-                f"family:{member}:{kind}",
+                unique_id,
                 config_entry=self.entry,
                 device_id=device.id,
                 suggested_object_id=f"{suffix}_{kind}",
@@ -101,23 +139,16 @@ class MemberGroups:
                 group.entity_id, config_entry_id=self.entry.entry_id, device_id=device.id
             )
             self.groups[kind] = group
-        self.entry.async_on_unload(
-            async_dispatcher_connect(self.hass, SIGNAL_MEMBERS_UPDATED, self.update)
-        )
-        self.update()
-
-    @callback
-    def update(self) -> None:
-        """Refresh relationship membership when options change."""
-        for kind, group in self.groups.items():
             group.async_update_tracked_entity_ids(
                 sorted(self.entry.options.get(kind, []))
             )
 
     async def async_unload(self) -> None:
         """Remove the groups belonging to this entry."""
-        for group in self.groups.values():
-            await group.async_remove()
+        async with self._lock:
+            self._unloading = True
+            for group in self.groups.values():
+                await group.async_remove()
 
 
 class FamilyGroups:
@@ -200,7 +231,7 @@ class FamilyGroups:
         }
         pets = {pet for entry in entries for pet in entry.options.get(CONF_PETS, [])}
         residence = self.hass.data[DOMAIN][DATA_RESIDENCE]
-        residents = pets | {
+        residents = {
             member
             for member in non_pets(self.hass)
             if residence.get(member, resident_default(self.hass, member))

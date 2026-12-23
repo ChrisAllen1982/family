@@ -15,7 +15,6 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_PERSON,
-    DATA_MEMBERS,
     DATA_OBLIGATIONS,
     DOMAIN,
     SIGNAL_MEMBERS_UPDATED,
@@ -32,7 +31,7 @@ SENSOR_KINDS: tuple[SensorKind, ...] = ("hard", "all")
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    """Set up obligation sensors for all family members."""
+    """Set up obligation sensors for members with configured calendars."""
     manager = ObligationSensorManager(
         hass, entry, entity_platform.async_get_current_platform()
     )
@@ -43,7 +42,7 @@ async def async_setup_entry(
 
 
 class ObligationSensorManager:
-    """Keep sensors synchronized with the shared family membership."""
+    """Keep sensors synchronized with calendar configuration."""
 
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, platform: EntityPlatform
@@ -62,15 +61,21 @@ class ObligationSensorManager:
         )
 
     async def async_update(self) -> None:
-        """Add and remove sensors to match the current members."""
+        """Add and remove sensors to match configured calendars."""
         async with self._lock:
-            members: set[str] = set()
-            for entry_members in self.hass.data[DOMAIN][DATA_MEMBERS].values():
-                members.update(entry_members)
-            members &= {self.entry.data[CONF_PERSON]}
+            own_member = {self.entry.data[CONF_PERSON]}
+            members = configured_obligation_members(self.hass) & own_member
+            configured = (
+                configured_obligation_members(self.hass, active_only=False) & own_member
+            )
             desired_ids = {
                 f"{UNIQUE_ID_PREFIX}{member}:{kind}"
                 for member in members
+                for kind in SENSOR_KINDS
+            }
+            configured_ids = {
+                f"{UNIQUE_ID_PREFIX}{member}:{kind}"
+                for member in configured
                 for kind in SENSOR_KINDS
             }
             registry = er.async_get(self.hass)
@@ -84,7 +89,8 @@ class ObligationSensorManager:
                     and registered.unique_id not in desired_ids
                 ):
                     entity = self.platform.entities.get(registered.entity_id)
-                    registry.async_remove(registered.entity_id)
+                    if registered.unique_id not in configured_ids:
+                        registry.async_remove(registered.entity_id)
                     if entity is not None:
                         await entity.async_remove(force_remove=True)
             if new_members := members - self._members:

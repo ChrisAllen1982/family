@@ -42,13 +42,16 @@ Each non-pet member has a `switch.<name>_resident` switch controlling their
 inclusion in residents. It defaults to on, or to the **Resident by default**
 setting on the member's own entry. Changes to the default apply until the
 switch is changed manually. The switch restores its last state across restarts
-and settings reloads. Pets are always residents and do not have a resident
-switch, even if they also have another role.
+and settings reloads. Pets are excluded from residents and do not have a
+resident switch, even if they also have another role.
 
 Optionally select one or more existing `calendar` entities for each person's
 Family entry. The associated entity IDs appear in the `calendars` attribute of
 their `family` entity. Use **Configure** on their entry to change or clear the
 selection. Family does not modify those calendars.
+When at least one calendar is selected, `group.<person>_calendars` contains
+the selected calendar entities and appears under that person's device. It is
+removed when the selection is cleared.
 
 Use `family.get_member_events` to query a member's configured calendars. Provide
 the person's entity ID, `start`, `include_obligations`, and exactly one of
@@ -82,8 +85,8 @@ hard ones; it defaults to false and has no effect when obligations are excluded.
 Untyped legacy obligations count as hard. As with the event query, an unavailable
 calendar produces an error rather than potentially incorrect free time.
 
-Both actions also accept a Family group (for example `group.residents` or
-`group.chris_children`) as
+Both actions also accept a Family group containing people (for example
+`group.residents` or `group.chris_children`) as
 `entity_id`. A group response contains `members`, a mapping from each person
 entity ID to that person's usual `events` or `free_time` result. An empty group
 returns `{"members": {}}`; free time is calculated separately for each member.
@@ -111,7 +114,7 @@ Family entry, including selected children and pets. For example, `family.chris`
 mirrors the state and attributes of `person.chris`. Its
 `nearby_family_members` attribute lists other specified person entity IDs within
 the shared distance, including people without a direct relationship.
-The family entity, obligation sensors, and (where applicable) obligation calendar
+The family entity and, where applicable, obligation sensors, obligation calendar,
 and resident switch are grouped under that member's device and Family entry.
 Shared groups are listed under Family settings.
 
@@ -230,12 +233,13 @@ Use `family.add_obligation` to add an obligation and
 
 Times without a timezone use the Home Assistant local timezone. The end must be
 after the start. `obligation_type` can be `hard` or `soft` and defaults to
-`hard` when omitted. Each member also has
+`hard` when omitted. Each member with a configured calendar also has
 `sensor.<name>_next_hard_obligation` and `sensor.<name>_next_obligation`
 timestamp sensors. The first shows the start of the earliest ongoing or upcoming
 hard obligation; the second includes both hard and soft obligations. Each is
-`unknown` when none exists or no calendar is configured, and an ongoing event
-remains selected until it ends. The former soft-only sensor is removed; update
+`unknown` when none exists, and an ongoing event remains selected until it
+ends. Both sensors are removed when the member has no configured calendars.
+The former soft-only sensor is removed; update
 any automations using it.
 Clearing uses the obligation's local start date. Update existing
 automations to replace the `date` field with `start` and `end`. Obligations are

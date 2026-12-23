@@ -343,7 +343,7 @@ async def test_obsolete_soft_sensor_is_removed(hass):
         domain=DOMAIN,
         title="Chris",
         data={CONF_PERSON: "person.chris"},
-        options={CONF_CHILDREN: [], CONF_PETS: []},
+        options={CONF_CHILDREN: [], CONF_PETS: [], CONF_CALENDARS: ["calendar.chris"]},
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -363,6 +363,70 @@ async def test_obsolete_soft_sensor_is_removed(hass):
     assert registry.async_get(legacy.entity_id) is None
     assert hass.states.get("sensor.chris_next_obligation") is not None
     assert hass.states.get("sensor.chris_next_hard_obligation") is not None
+
+
+async def test_obligation_sensors_follow_calendar_configuration(hass):
+    """Create and remove both sensors as calendars are configured or cleared."""
+    hass.states.async_set("person.chris", "home")
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="Chris", data={CONF_PERSON: "person.chris"}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    sensors = ("sensor.chris_next_obligation", "sensor.chris_next_hard_obligation")
+    for sensor in sensors:
+        assert hass.states.get(sensor) is None
+        assert registry.async_get(sensor) is None
+
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_CALENDARS: ["calendar.chris"]}
+    )
+    await hass.async_block_till_done()
+    for sensor in sensors:
+        assert hass.states.is_state(sensor, "unknown")
+        assert registry.async_get(sensor) is not None
+
+    registry.async_update_entity(sensors[0], new_entity_id="sensor.custom_next")
+    await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(entry, options={})
+    await hass.async_block_till_done()
+    for sensor in ("sensor.custom_next", sensors[1]):
+        assert hass.states.get(sensor) is None
+        assert registry.async_get(sensor) is None
+
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_CALENDARS: ["calendar.chris"]}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.is_state("sensor.custom_next", "unknown")
+    assert hass.states.is_state(sensors[1], "unknown")
+
+
+async def test_stale_obligation_sensors_removed_without_calendars(hass):
+    """Clean up previously registered sensors, including disabled ones."""
+    hass.states.async_set("person.chris", "home")
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="Chris", data={CONF_PERSON: "person.chris"}
+    )
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    sensors = [
+        registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"next_obligation:person.chris:{kind}",
+            config_entry=entry,
+            disabled_by=er.RegistryEntryDisabler.USER if kind == "hard" else None,
+        )
+        for kind in ("hard", "all")
+    ]
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    for sensor in sensors:
+        assert registry.async_get(sensor.entity_id) is None
+        assert hass.states.get(sensor.entity_id) is None
 
 
 def test_obligation_type_validation():

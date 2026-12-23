@@ -56,7 +56,7 @@ async def test_groups_residence_and_relationship_updates(hass):
     assert members(hass, "children") == {"person.child"}
     assert members(hass, "pets") == {"person.pet"}
     assert members(hass, "residents") == {
-        "person.parent", "person.other", "person.child", "person.pet"
+        "person.parent", "person.other", "person.child"
     }
     assert members(hass, "adults") == {"person.parent", "person.other"}
     assert members(hass, "resident_adults") == {"person.parent", "person.other"}
@@ -77,6 +77,22 @@ async def test_groups_residence_and_relationship_updates(hass):
     await hass.async_block_till_done()
     assert members(hass, "children") == set()
     assert hass.states.get("switch.child_resident") is not None
+
+
+async def test_residents_excludes_pets_even_when_also_children(hass):
+    for member in ("parent", "child"):
+        hass.states.async_set(f"person.{member}", "home")
+    entry = await add_entry(
+        hass, "person.parent", {CONF_CHILDREN: ["person.child"], CONF_PETS: ["person.child"]}
+    )
+    assert members(hass, "residents") == {"person.parent"}
+    assert members(hass, "children") == {"person.child"}
+    assert members(hass, "pets") == {"person.child"}
+
+    hass.config_entries.async_update_entry(entry, options={CONF_CHILDREN: ["person.child"]})
+    await hass.async_block_till_done()
+    assert members(hass, "residents") == {"person.parent", "person.child"}
+    assert members(hass, "pets") == set()
 
 
 async def test_birthdays_and_resident_adults(hass, freezer):
@@ -213,8 +229,6 @@ async def test_person_entries_own_entities_and_remain_after_unlink(hass):
         for entity_id in (
             f"family.{member}",
             f"switch.{member}_resident",
-            f"sensor.{member}_next_obligation",
-            f"sensor.{member}_next_hard_obligation",
         ):
             registered = registry.async_get(entity_id)
             assert registered.config_entry_id == entry.entry_id
@@ -245,7 +259,8 @@ async def test_migrates_existing_member_registry_without_losing_customizations(h
         options={"together_distance": 50},
     )
     parent = MockConfigEntry(
-        domain=DOMAIN, title="Parent", data={CONF_PERSON: "person.parent"}
+        domain=DOMAIN, title="Parent", data={CONF_PERSON: "person.parent"},
+        options={CONF_CALENDARS: ["calendar.parent"]},
     )
     settings.add_to_hass(hass)
     parent.add_to_hass(hass)
@@ -366,3 +381,56 @@ async def test_person_group_customization_and_disable_survive_reload(hass):
     assert members(hass, "custom_children") == {"person.child"}
     assert registry.async_get("group.parent_pets").disabled_by == er.RegistryEntryDisabler.USER
     assert hass.states.get("group.parent_pets") is None
+
+
+async def test_person_calendar_group_tracks_configuration(hass):
+    hass.states.async_set("person.parent", "home")
+    entry = await add_entry(hass, "person.parent")
+    registry = er.async_get(hass)
+    assert hass.states.get("group.parent_calendars") is None
+    assert registry.async_get("group.parent_calendars") is None
+
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_CALENDARS: ["calendar.home", "calendar.work"]}
+    )
+    await hass.async_block_till_done()
+    assert members(hass, "parent_calendars") == {"calendar.home", "calendar.work"}
+    registered = registry.async_get("group.parent_calendars")
+    device = dr.async_get(hass).async_get_device(
+        identifiers={(DOMAIN, "person.parent")}
+    )
+    assert registered.config_entry_id == entry.entry_id
+    assert registered.device_id == device.id
+    registry.async_update_entity(
+        registered.entity_id, new_entity_id="group.custom_calendars"
+    )
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert members(hass, "custom_calendars") == {"calendar.home", "calendar.work"}
+
+    hass.config_entries.async_update_entry(entry, options={CONF_CALENDARS: ["calendar.home"]})
+    await hass.async_block_till_done()
+    assert members(hass, "custom_calendars") == {"calendar.home"}
+    hass.config_entries.async_update_entry(entry, options={})
+    await hass.async_block_till_done()
+    assert registry.async_get("group.custom_calendars") is None
+    assert hass.states.get("group.custom_calendars") is None
+
+
+async def test_disabled_calendar_group_can_be_cleared(hass):
+    hass.states.async_set("person.parent", "home")
+    entry = await add_entry(
+        hass, "person.parent", {CONF_CALENDARS: ["calendar.home"]}
+    )
+    registry = er.async_get(hass)
+    registry.async_update_entity(
+        "group.parent_calendars", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("group.parent_calendars") is None
+    hass.config_entries.async_update_entry(entry, options={})
+    await hass.async_block_till_done()
+    assert registry.async_get("group.parent_calendars") is None
