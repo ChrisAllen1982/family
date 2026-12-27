@@ -53,20 +53,26 @@ When at least one calendar is selected, `group.<person>_calendars` contains
 the selected calendar entities and appears under that person's device. It is
 removed when the selection is cleared.
 
-Each resident has a `sensor.<name>_scheduled_home` sensor. It is `true` when
+Each resident has a `binary_sensor.<name>_scheduled_home` occupancy sensor. It is `on` when
 there are no active events across their selected calendars and obligations
 calendar, or when at least one active event has no location (including a blank
-location). Otherwise it is `false`, and its `events` attribute lists the active
+location). Otherwise it is `off`, and its `events` attribute lists the active
 events with their source calendar. The sensor is removed while the person is
-not a resident. With no selected calendars it is `true`. If a calendar cannot
+not a resident. With no selected calendars it is `on`. If a calendar cannot
 be queried, the sensor is unavailable rather than assuming the person is home.
 It updates on calendar changes and event boundaries, and refreshes at least
 every five minutes.
 
-`sensor.family_scheduled_home` is `true` if any resident is scheduled home,
-and `false` if none are (including when there are no residents). If no resident
-is known to be scheduled home and any resident's sensor is unavailable, the
-family sensor is unavailable.
+`binary_sensor.family_scheduled_home` is an occupancy binary-sensor group of
+the current residents' scheduled-home sensors. It is `on` if any member is on,
+and `off` if at least one member is off and none are on. Like a Home Assistant
+binary-sensor group, it is unavailable when all members are unavailable or
+there are no members, and unknown when available members are all unknown.
+When available, its `entity_id` attribute lists the current member sensors.
+
+These replace the former `sensor` entities. Update dashboards and automations to
+use the new entity IDs and `on`/`off` states; customizations to the old entities
+are not carried over.
 
 Use `family.get_member_events` to query a member's configured calendars. Provide
 the person's entity ID, `start`, `include_obligations`, and exactly one of

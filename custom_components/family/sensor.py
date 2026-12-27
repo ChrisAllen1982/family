@@ -5,8 +5,11 @@ from datetime import datetime, timedelta
 import logging
 from typing import Literal
 
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.components.group.binary_sensor import BinarySensorGroup
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_platform, entity_registry as er
@@ -20,12 +23,10 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_CALENDARS,
-    CONF_ENTRY_TYPE,
     CONF_PERSON,
     DATA_OBLIGATIONS,
     DATA_RESIDENCE,
     DOMAIN,
-    ENTRY_TYPE_SETTINGS,
     SIGNAL_MEMBERS_UPDATED,
     SIGNAL_OBLIGATIONS_UPDATED,
     SIGNAL_RESIDENCE_UPDATED,
@@ -46,37 +47,29 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    """Set up member sensors or the shared scheduled-home sensor."""
-    if entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SETTINGS:
-        async_add_entities([FamilyScheduledHomeSensor(hass)])
-        return
+    """Set up member obligation sensors."""
     manager = ObligationSensorManager(
-        hass, entry, entity_platform.async_get_current_platform()
-    )
-    scheduled_home = ScheduledHomeManager(
         hass, entry, entity_platform.async_get_current_platform()
     )
     entry.async_on_unload(
         async_dispatcher_connect(hass, SIGNAL_MEMBERS_UPDATED, manager.schedule_update)
     )
-    for signal in (SIGNAL_MEMBERS_UPDATED, SIGNAL_RESIDENCE_UPDATED):
-        entry.async_on_unload(
-            async_dispatcher_connect(hass, signal, scheduled_home.schedule_update)
-        )
     await manager.async_update()
-    await scheduled_home.async_update()
 
 
-class FamilyScheduledHomeSensor(SensorEntity):
-    """Show whether any resident is scheduled to be home."""
-
-    _attr_should_poll = False
-    _attr_name = "Family scheduled home"
-    _attr_unique_id = "family_scheduled_home"
+class FamilyScheduledHomeSensor(BinarySensorGroup):
+    """Group the scheduled-home sensors of current residents."""
 
     def __init__(self, hass: HomeAssistant) -> None:
+        super().__init__(
+            "family_scheduled_home",
+            "Family scheduled home",
+            BinarySensorDeviceClass.OCCUPANCY,
+            [],
+            False,
+        )
         self.hass = hass
-        self.entity_id = "sensor.family_scheduled_home"
+        self.entity_id = "binary_sensor.family_scheduled_home"
         self._unsub_sensors = None
         self._sensor_ids: dict[str, str | None] = {}
 
@@ -106,7 +99,7 @@ class FamilyScheduledHomeSensor(SensorEntity):
         registered = er.async_get(self.hass).async_get(entity_id)
         if entity_id in self._sensor_ids.values() or (
             registered is not None
-            and registered.domain == "sensor"
+            and registered.domain == "binary_sensor"
             and registered.platform == DOMAIN
             and registered.unique_id.startswith(SCHEDULED_HOME_PREFIX)
         ):
@@ -118,34 +111,30 @@ class FamilyScheduledHomeSensor(SensorEntity):
         registry = er.async_get(self.hass)
         self._sensor_ids = {
             member: registry.async_get_entity_id(
-                "sensor", DOMAIN, f"{SCHEDULED_HOME_PREFIX}{member}"
+                "binary_sensor", DOMAIN, f"{SCHEDULED_HOME_PREFIX}{member}"
             )
             for member in non_pets(self.hass)
             if residence.get(member, resident_default(self.hass, member))
         }
         self._unsubscribe_sensors()
-        entity_ids = {entity_id for entity_id in self._sensor_ids.values() if entity_id}
-        if entity_ids:
+        self._entity_ids = sorted(
+            entity_id for entity_id in self._sensor_ids.values() if entity_id
+        )
+        self._attr_extra_state_attributes = {ATTR_ENTITY_ID: self._entity_ids}
+        if self._entity_ids:
             self._unsub_sensors = async_track_state_change_event(
-                self.hass, entity_ids, self._sensor_changed
+                self.hass, self._entity_ids, self._sensor_changed
             )
         self._update_state()
 
     @callback
-    def _sensor_changed(self, _event: Event) -> None:
+    def _sensor_changed(self, event: Event) -> None:
+        self.async_set_context(event.context)
         self._update_state()
 
     @callback
     def _update_state(self) -> None:
-        states = [
-            self.hass.states.get(entity_id) if entity_id else None
-            for entity_id in self._sensor_ids.values()
-        ]
-        any_home = any(state is not None and state.state == "true" for state in states)
-        self._attr_available = any_home or all(
-            state is not None and state.state == "false" for state in states
-        )
-        self._attr_native_value = "true" if any_home else "false"
+        self.async_update_group_state()
         self.async_write_ha_state()
 
 
@@ -176,7 +165,7 @@ class ScheduledHomeManager:
             )
             registry = er.async_get(self.hass)
             entity_id = registry.async_get_entity_id(
-                "sensor", DOMAIN, f"{SCHEDULED_HOME_PREFIX}{member}"
+                "binary_sensor", DOMAIN, f"{SCHEDULED_HOME_PREFIX}{member}"
             )
             if not active and entity_id:
                 entity = self.platform.entities.get(entity_id)
@@ -191,10 +180,11 @@ class ScheduledHomeManager:
             self._active = active
 
 
-class ScheduledHomeSensor(SensorEntity):
+class ScheduledHomeSensor(BinarySensorEntity):
     """Determine whether a resident's current events indicate they are home."""
 
     _attr_should_poll = False
+    _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, member: str) -> None:
         self.hass = hass
@@ -212,7 +202,7 @@ class ScheduledHomeSensor(SensorEntity):
         self._attr_unique_id = f"{SCHEDULED_HOME_PREFIX}{member}"
         self._attr_device_info = member_device_info(hass, member)
         self._attr_available = False
-        self.entity_id = f"sensor.{suffix}_scheduled_home"
+        self.entity_id = f"binary_sensor.{suffix}_scheduled_home"
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -302,7 +292,7 @@ class ScheduledHomeSensor(SensorEntity):
                 away = bool(active_events) and all(
                     str(event.get("location") or "").strip() for event in active_events
                 )
-                self._attr_native_value = "false" if away else "true"
+                self._attr_is_on = not away
                 self._attr_extra_state_attributes = {
                     "events": active_events if away else []
                 }
@@ -312,7 +302,7 @@ class ScheduledHomeSensor(SensorEntity):
                     return
                 _LOGGER.warning("Unable to update scheduled home for %s: %s", self._member, err)
                 self._attr_available = False
-                self._attr_native_value = None
+                self._attr_is_on = None
                 self._attr_extra_state_attributes = {"events": []}
             if not self._removed:
                 self._unsub_timer = async_track_point_in_utc_time(

@@ -214,14 +214,15 @@ async def test_scheduled_home_events_boundaries_and_obligations(hass, freezer):
     other = EventCalendar("calendar.other", [])
     await hass.data[DATA_COMPONENT].async_add_entities([work, other])
     await hass.async_block_till_done()
-    sensor = "sensor.parent_scheduled_home"
-    assert hass.states.is_state(sensor, "true")
+    sensor = "binary_sensor.parent_scheduled_home"
+    assert hass.states.is_state(sensor, "on")
+    assert hass.states.get(sensor).attributes["device_class"] == "occupancy"
     assert hass.states.get(sensor).attributes["events"] == []
 
     freezer.move_to(now + timedelta(minutes=1))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
-    assert hass.states.is_state(sensor, "false")
+    assert hass.states.is_state(sensor, "off")
     events = hass.states.get(sensor).attributes["events"]
     assert [(event["calendar"], event["summary"], event["location"]) for event in events] == [
         ("calendar.work", "Work", "Office")
@@ -230,13 +231,13 @@ async def test_scheduled_home_events_boundaries_and_obligations(hass, freezer):
     freezer.move_to(now + timedelta(minutes=2))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
-    assert hass.states.is_state(sensor, "true")
+    assert hass.states.is_state(sensor, "on")
     assert hass.states.get(sensor).attributes["events"] == []
 
     freezer.move_to(now + timedelta(minutes=3))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
-    assert hass.states.is_state(sensor, "false")
+    assert hass.states.is_state(sensor, "off")
     await hass.services.async_call(
         DOMAIN,
         "add_obligation",
@@ -250,7 +251,7 @@ async def test_scheduled_home_events_boundaries_and_obligations(hass, freezer):
         return_response=True,
     )
     await hass.async_block_till_done()
-    assert hass.states.is_state(sensor, "true")
+    assert hass.states.is_state(sensor, "on")
     await hass.services.async_call(
         DOMAIN,
         "clear_obligations",
@@ -263,18 +264,18 @@ async def test_scheduled_home_events_boundaries_and_obligations(hass, freezer):
         return_response=True,
     )
     await hass.async_block_till_done()
-    assert hass.states.is_state(sensor, "false")
+    assert hass.states.is_state(sensor, "off")
     freezer.move_to(now + timedelta(minutes=4))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
-    assert hass.states.is_state(sensor, "true")
+    assert hass.states.is_state(sensor, "on")
 
 
 async def test_scheduled_home_residency_configuration_and_failure(hass):
     """Create the sensor only for residents and do not conceal calendar failures."""
     entry = await setup_family(hass, {})
-    sensor = "sensor.parent_scheduled_home"
-    assert hass.states.is_state(sensor, "true")
+    sensor = "binary_sensor.parent_scheduled_home"
+    assert hass.states.is_state(sensor, "on")
     await hass.services.async_call(
         "switch", "turn_off", {"entity_id": "switch.parent_resident"}, blocking=True
     )
@@ -284,10 +285,10 @@ async def test_scheduled_home_residency_configuration_and_failure(hass):
         "switch", "turn_on", {"entity_id": "switch.parent_resident"}, blocking=True
     )
     await hass.async_block_till_done()
-    assert hass.states.is_state(sensor, "true")
+    assert hass.states.is_state(sensor, "on")
 
     await configure_member_calendar(hass, "person.parent", entry)
-    assert hass.states.is_state(sensor, "true")
+    assert hass.states.is_state(sensor, "on")
     calendar = hass.data[DATA_COMPONENT].get_entity("calendar.parent_source")
     calendar.async_get_events = AsyncMock(side_effect=HomeAssistantError("Calendar failed"))
     hass.states.async_set("calendar.parent_source", "on", {"message": "changed"})
@@ -296,7 +297,7 @@ async def test_scheduled_home_residency_configuration_and_failure(hass):
     calendar.async_get_events = AsyncMock(return_value=[])
     hass.states.async_set("calendar.parent_source", "off", {"message": "recovered"})
     await hass.async_block_till_done()
-    assert hass.states.is_state(sensor, "true")
+    assert hass.states.is_state(sensor, "on")
 
     hass.config_entries.async_update_entry(entry, options={CONF_PETS: ["person.parent"]})
     await hass.async_block_till_done()
@@ -332,8 +333,8 @@ async def test_scheduled_home_multiple_calendars_and_all_day_events(hass, freeze
     )
     await hass.data[DATA_COMPONENT].async_add_entities([work, other])
     await hass.async_block_till_done()
-    sensor = "sensor.parent_scheduled_home"
-    assert hass.states.is_state(sensor, "false")
+    sensor = "binary_sensor.parent_scheduled_home"
+    assert hass.states.is_state(sensor, "off")
     assert {
         (event["calendar"], event["summary"])
         for event in hass.states.get(sensor).attributes["events"]
@@ -345,7 +346,7 @@ async def test_scheduled_home_multiple_calendars_and_all_day_events(hass, freeze
     other.events[0].location = "  "
     hass.states.async_set("calendar.other", "on", {"message": "changed"})
     await hass.async_block_till_done()
-    assert hass.states.is_state(sensor, "true")
+    assert hass.states.is_state(sensor, "on")
     assert hass.states.get(sensor).attributes["events"] == []
 
 
@@ -376,32 +377,41 @@ async def test_family_scheduled_home_tracks_residents_and_unavailable_sensors(ha
             entry, options={**entry.options, CONF_CALENDARS: [f"calendar.{member}_source"]}
         )
     await hass.async_block_till_done()
-    group_sensor = "sensor.family_scheduled_home"
-    assert hass.states.is_state("sensor.parent_scheduled_home", "false")
-    assert hass.states.is_state(group_sensor, "true")
+    group_sensor = "binary_sensor.family_scheduled_home"
+    assert hass.states.get(group_sensor).attributes["device_class"] == "occupancy"
+    assert set(hass.states.get(group_sensor).attributes["entity_id"]) == {
+        "binary_sensor.parent_scheduled_home",
+        "binary_sensor.child_scheduled_home",
+    }
+    assert hass.states.is_state("binary_sensor.parent_scheduled_home", "off")
+    assert hass.states.is_state(group_sensor, "on")
 
     registry = er.async_get(hass)
     registry.async_update_entity(
-        "sensor.child_scheduled_home", new_entity_id="sensor.renamed_child_schedule"
+        "binary_sensor.child_scheduled_home", new_entity_id="binary_sensor.renamed_child_schedule"
     )
     await hass.async_block_till_done()
     child.events = list(parent.events)
     hass.states.async_set("calendar.child_source", "on", {"message": "changed"})
     await hass.async_block_till_done()
     await hass.async_block_till_done()
-    assert hass.states.is_state("sensor.renamed_child_schedule", "false")
-    assert hass.states.is_state(group_sensor, "false")
+    assert hass.states.is_state("binary_sensor.renamed_child_schedule", "off")
+    assert hass.states.is_state(group_sensor, "off")
+    assert set(hass.states.get(group_sensor).attributes["entity_id"]) == {
+        "binary_sensor.parent_scheduled_home",
+        "binary_sensor.renamed_child_schedule",
+    }
 
     child.async_get_events = AsyncMock(side_effect=HomeAssistantError("Calendar failed"))
     hass.states.async_set("calendar.child_source", "off", {"message": "failed"})
     await hass.async_block_till_done()
     await hass.async_block_till_done()
-    assert hass.states.is_state(group_sensor, STATE_UNAVAILABLE)
+    assert hass.states.is_state(group_sensor, "off")
     parent.events = []
     hass.states.async_set("calendar.parent_source", "on", {"message": "changed"})
     await hass.async_block_till_done()
     await hass.async_block_till_done()
-    assert hass.states.is_state(group_sensor, "true")
+    assert hass.states.is_state(group_sensor, "on")
 
     await hass.services.async_call(
         "switch", "turn_off", {"entity_id": "switch.parent_resident"}, blocking=True
@@ -412,7 +422,7 @@ async def test_family_scheduled_home_tracks_residents_and_unavailable_sensors(ha
         "switch", "turn_off", {"entity_id": "switch.child_resident"}, blocking=True
     )
     await hass.async_block_till_done()
-    assert hass.states.is_state(group_sensor, "false")
+    assert hass.states.is_state(group_sensor, STATE_UNAVAILABLE)
 
     settings = next(
         entry for entry in hass.config_entries.async_entries(DOMAIN)
@@ -420,7 +430,55 @@ async def test_family_scheduled_home_tracks_residents_and_unavailable_sensors(ha
     )
     assert await hass.config_entries.async_reload(settings.entry_id)
     await hass.async_block_till_done()
-    assert hass.states.is_state(group_sensor, "false")
+    assert hass.states.is_state(group_sensor, STATE_UNAVAILABLE)
+
+
+async def test_family_scheduled_home_uses_native_unknown_state(hass):
+    """Apply binary-sensor group semantics to unknown and unavailable members."""
+    await setup_family(hass, {})
+    member = "binary_sensor.parent_scheduled_home"
+    group = "binary_sensor.family_scheduled_home"
+    hass.states.async_set(member, "unknown")
+    await hass.async_block_till_done()
+    assert hass.states.is_state(group, "unknown")
+    hass.states.async_set(member, STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    assert hass.states.is_state(group, STATE_UNAVAILABLE)
+    hass.states.async_set(member, "off")
+    await hass.async_block_till_done()
+    assert hass.states.is_state(group, "off")
+
+
+async def test_scheduled_home_replaces_legacy_sensor_entities(hass):
+    """Replace old, including renamed, sensor registry entries on startup."""
+    hass.states.async_set("person.parent", "home")
+    settings = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_ENTRY_TYPE: ENTRY_TYPE_SETTINGS},
+        options={"together_distance": 50},
+    )
+    parent = MockConfigEntry(
+        domain=DOMAIN, data={CONF_PERSON: "person.parent"}
+    )
+    settings.add_to_hass(hass)
+    parent.add_to_hass(hass)
+    registry = er.async_get(hass)
+    old_member = registry.async_get_or_create(
+        "sensor", DOMAIN, "scheduled_home:person.parent",
+        config_entry=parent, suggested_object_id="custom_schedule",
+    )
+    old_family = registry.async_get_or_create(
+        "sensor", DOMAIN, "family_scheduled_home", config_entry=settings,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+    assert await hass.config_entries.async_setup(settings.entry_id)
+    await hass.async_block_till_done()
+
+    assert registry.async_get(old_member.entity_id) is None
+    assert registry.async_get(old_family.entity_id) is None
+    assert hass.states.is_state("binary_sensor.parent_scheduled_home", "on")
+    assert hass.states.is_state("binary_sensor.family_scheduled_home", "on")
 
 
 async def test_linked_member_empty_calendar_and_renamed_obligations(hass):

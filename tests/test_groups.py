@@ -239,7 +239,7 @@ async def test_person_entries_own_entities_and_remain_after_unlink(hass):
     } == {
         f"group.{name}"
         for name in ("residents", "parents", "children", "pets", "adults", "resident_adults")
-    } | {"sensor.family_scheduled_home"}
+    } | {"binary_sensor.family_scheduled_home"}
 
     hass.config_entries.async_update_entry(parent, options={})
     await hass.async_block_till_done()

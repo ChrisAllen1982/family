@@ -54,6 +54,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     }
     hass.data[DOMAIN]["component"].register_shutdown()
     for entry in hass.config_entries.async_entries(DOMAIN):
+        _remove_legacy_scheduled_home_sensor(hass, entry)
         if entry.data.get(CONF_PERSON):
             _remove_legacy_sensor(hass, entry)
             if entry.disabled_by is None:
@@ -69,6 +70,20 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             )
         )
     return True
+
+
+@callback
+def _remove_legacy_scheduled_home_sensor(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove scheduled-home entities from the former sensor platform."""
+    if entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SETTINGS:
+        unique_id = "family_scheduled_home"
+    elif person := entry.data.get(CONF_PERSON):
+        unique_id = f"scheduled_home:{person}"
+    else:
+        return
+    registry = er.async_get(hass)
+    if sensor_id := registry.async_get_entity_id("sensor", DOMAIN, unique_id):
+        registry.async_remove(sensor_id)
 
 
 @callback
@@ -176,7 +191,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         groups = FamilyGroups(hass, entry)
         await groups.async_setup()
         hass.data[DOMAIN]["groups"] = groups
-        await hass.config_entries.async_forward_entry_setups(entry, ("sensor",))
+        await hass.config_entries.async_forward_entry_setups(entry, ("binary_sensor",))
         entry.async_on_unload(entry.add_update_listener(_async_options_updated))
         async_dispatcher_send(hass, SIGNAL_DISTANCE_UPDATED)
         return True
@@ -195,7 +210,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not await hass.data[DOMAIN]["component"].async_setup_entry(entry):
         return False
     await hass.config_entries.async_forward_entry_setups(
-        entry, ("calendar", "sensor", "switch")
+        entry, ("binary_sensor", "calendar", "sensor", "switch")
     )
     groups = MemberGroups(hass, entry)
     await groups.async_setup()
@@ -206,12 +221,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload global settings or a person's family relationships."""
     if entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SETTINGS:
-        if not await hass.config_entries.async_unload_platforms(entry, ("sensor",)):
+        if not await hass.config_entries.async_unload_platforms(entry, ("binary_sensor",)):
             return False
         await hass.data[DOMAIN].pop("groups").async_unload()
         return True
     if not await hass.config_entries.async_unload_platforms(
-        entry, ("calendar", "sensor", "switch")
+        entry, ("binary_sensor", "calendar", "sensor", "switch")
     ):
         return False
     await hass.data[DOMAIN]["member_groups"].pop(entry.entry_id).async_unload()
