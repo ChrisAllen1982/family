@@ -12,6 +12,7 @@ from homeassistant.components.group import DATA_COMPONENT as GROUP_COMPONENT
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import (
+    Context,
     HomeAssistant,
     ServiceCall,
     ServiceResponse,
@@ -149,6 +150,43 @@ def _query_interval(data: dict) -> tuple[datetime, datetime]:
     return start, end
 
 
+async def async_calendar_events(
+    hass: HomeAssistant,
+    calendars: set[str],
+    start: datetime,
+    end: datetime,
+    context: Context | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch events from all requested calendars or report an unavailable source."""
+    events = []
+    for calendar_id in sorted(calendars):
+        state = hass.states.get(calendar_id)
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            raise ServiceValidationError(f"Calendar {calendar_id} is unavailable")
+        response = await hass.services.async_call(
+            "calendar",
+            "get_events",
+            {
+                ATTR_ENTITY_ID: calendar_id,
+                "start_date_time": start,
+                "end_date_time": end,
+            },
+            blocking=True,
+            return_response=True,
+            context=context,
+        )
+        if response is None or calendar_id not in response:
+            raise HomeAssistantError(
+                f"Calendar {calendar_id} returned no events response"
+            )
+        events.extend(
+            {**event, "calendar": calendar_id}
+            for event in response[calendar_id]["events"]
+        )
+    events.sort(key=_event_start)
+    return events
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register relationship lookup actions."""
@@ -244,33 +282,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 f"Obligations calendar for {member} is unavailable"
             )
 
-        events = []
-        for calendar_id in sorted(calendars):
-            state = hass.states.get(calendar_id)
-            if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-                raise ServiceValidationError(f"Calendar {calendar_id} is unavailable")
-            response = await hass.services.async_call(
-                "calendar",
-                "get_events",
-                {
-                    ATTR_ENTITY_ID: calendar_id,
-                    "start_date_time": start,
-                    "end_date_time": end,
-                },
-                blocking=True,
-                return_response=True,
-                context=call.context,
+        return {
+            "events": await async_calendar_events(
+                hass, calendars, start, end, call.context
             )
-            if response is None or calendar_id not in response:
-                raise HomeAssistantError(
-                    f"Calendar {calendar_id} returned no events response"
-                )
-            events.extend(
-                {**event, "calendar": calendar_id}
-                for event in response[calendar_id]["events"]
-            )
-        events.sort(key=_event_start)
-        return {"events": events}
+        }
 
     async def member_free_time(call: ServiceCall, member: str) -> dict[str, Any]:
         """Return the gaps between a member's busy intervals."""

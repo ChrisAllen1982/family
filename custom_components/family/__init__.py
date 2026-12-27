@@ -176,6 +176,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         groups = FamilyGroups(hass, entry)
         await groups.async_setup()
         hass.data[DOMAIN]["groups"] = groups
+        await hass.config_entries.async_forward_entry_setups(entry, ("sensor",))
         entry.async_on_unload(entry.add_update_listener(_async_options_updated))
         async_dispatcher_send(hass, SIGNAL_DISTANCE_UPDATED)
         return True
@@ -205,6 +206,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload global settings or a person's family relationships."""
     if entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SETTINGS:
+        if not await hass.config_entries.async_unload_platforms(entry, ("sensor",)):
+            return False
         await hass.data[DOMAIN].pop("groups").async_unload()
         return True
     if not await hass.config_entries.async_unload_platforms(

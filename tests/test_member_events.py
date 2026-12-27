@@ -1,6 +1,6 @@
 """Tests for querying family member calendar events."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -12,14 +12,17 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.family.const import (
     CONF_CALENDARS,
     CONF_CHILDREN,
+    CONF_ENTRY_TYPE,
     CONF_PERSON,
+    CONF_PETS,
     DATA_OBLIGATIONS,
     DOMAIN,
+    ENTRY_TYPE_SETTINGS,
 )
 
 
@@ -185,6 +188,239 @@ async def test_member_events_merge_calendars_and_obligations(hass):
     work.async_get_events = AsyncMock(side_effect=HomeAssistantError("Calendar failed"))
     with pytest.raises(HomeAssistantError, match="Calendar failed"):
         await query(hass)
+
+
+async def test_scheduled_home_events_boundaries_and_obligations(hass, freezer):
+    """Track all overlapping events, their boundaries, and locationless obligations."""
+    freezer.move_to("2026-01-02T12:00:00+00:00")
+    now = dt_util.utcnow()
+    await setup_family(hass, {CONF_CALENDARS: ["calendar.work", "calendar.other"]})
+    work = EventCalendar(
+        "calendar.work",
+        [
+            CalendarEvent(
+                start=now + timedelta(minutes=1),
+                end=now + timedelta(minutes=4),
+                summary="Work",
+                location="Office",
+            ),
+            CalendarEvent(
+                start=now + timedelta(minutes=2),
+                end=now + timedelta(minutes=3),
+                summary="Remote",
+            ),
+        ],
+    )
+    other = EventCalendar("calendar.other", [])
+    await hass.data[DATA_COMPONENT].async_add_entities([work, other])
+    await hass.async_block_till_done()
+    sensor = "sensor.parent_scheduled_home"
+    assert hass.states.is_state(sensor, "true")
+    assert hass.states.get(sensor).attributes["events"] == []
+
+    freezer.move_to(now + timedelta(minutes=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.is_state(sensor, "false")
+    events = hass.states.get(sensor).attributes["events"]
+    assert [(event["calendar"], event["summary"], event["location"]) for event in events] == [
+        ("calendar.work", "Work", "Office")
+    ]
+
+    freezer.move_to(now + timedelta(minutes=2))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.is_state(sensor, "true")
+    assert hass.states.get(sensor).attributes["events"] == []
+
+    freezer.move_to(now + timedelta(minutes=3))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.is_state(sensor, "false")
+    await hass.services.async_call(
+        DOMAIN,
+        "add_obligation",
+        {
+            "entity_id": "person.parent",
+            "start": (now + timedelta(minutes=2)).isoformat(),
+            "end": (now + timedelta(minutes=5)).isoformat(),
+            "obligation": "Locationless obligation",
+        },
+        blocking=True,
+        return_response=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.is_state(sensor, "true")
+    await hass.services.async_call(
+        DOMAIN,
+        "clear_obligations",
+        {
+            "entity_id": "person.parent",
+            "start_date": "2026-01-02",
+            "end_date": "2026-01-02",
+        },
+        blocking=True,
+        return_response=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.is_state(sensor, "false")
+    freezer.move_to(now + timedelta(minutes=4))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.is_state(sensor, "true")
+
+
+async def test_scheduled_home_residency_configuration_and_failure(hass):
+    """Create the sensor only for residents and do not conceal calendar failures."""
+    entry = await setup_family(hass, {})
+    sensor = "sensor.parent_scheduled_home"
+    assert hass.states.is_state(sensor, "true")
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": "switch.parent_resident"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(sensor) is None
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": "switch.parent_resident"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.is_state(sensor, "true")
+
+    await configure_member_calendar(hass, "person.parent", entry)
+    assert hass.states.is_state(sensor, "true")
+    calendar = hass.data[DATA_COMPONENT].get_entity("calendar.parent_source")
+    calendar.async_get_events = AsyncMock(side_effect=HomeAssistantError("Calendar failed"))
+    hass.states.async_set("calendar.parent_source", "on", {"message": "changed"})
+    await hass.async_block_till_done()
+    assert hass.states.is_state(sensor, STATE_UNAVAILABLE)
+    calendar.async_get_events = AsyncMock(return_value=[])
+    hass.states.async_set("calendar.parent_source", "off", {"message": "recovered"})
+    await hass.async_block_till_done()
+    assert hass.states.is_state(sensor, "true")
+
+    hass.config_entries.async_update_entry(entry, options={CONF_PETS: ["person.parent"]})
+    await hass.async_block_till_done()
+    assert hass.states.get(sensor) is None
+
+
+async def test_scheduled_home_multiple_calendars_and_all_day_events(hass, freezer):
+    """Include every active located event and treat blank locations as home."""
+    freezer.move_to("2026-01-02T12:00:00+00:00")
+    now = dt_util.utcnow()
+    await setup_family(hass, {CONF_CALENDARS: ["calendar.work", "calendar.other"]})
+    work = EventCalendar(
+        "calendar.work",
+        [
+            CalendarEvent(
+                start=date(2026, 1, 2),
+                end=date(2026, 1, 3),
+                summary="All day away",
+                location="Office",
+            )
+        ],
+    )
+    other = EventCalendar(
+        "calendar.other",
+        [
+            CalendarEvent(
+                start=now - timedelta(hours=1),
+                end=now + timedelta(hours=1),
+                summary="Another event",
+                location="Elsewhere",
+            )
+        ],
+    )
+    await hass.data[DATA_COMPONENT].async_add_entities([work, other])
+    await hass.async_block_till_done()
+    sensor = "sensor.parent_scheduled_home"
+    assert hass.states.is_state(sensor, "false")
+    assert {
+        (event["calendar"], event["summary"])
+        for event in hass.states.get(sensor).attributes["events"]
+    } == {
+        ("calendar.work", "All day away"),
+        ("calendar.other", "Another event"),
+    }
+
+    other.events[0].location = "  "
+    hass.states.async_set("calendar.other", "on", {"message": "changed"})
+    await hass.async_block_till_done()
+    assert hass.states.is_state(sensor, "true")
+    assert hass.states.get(sensor).attributes["events"] == []
+
+
+async def test_family_scheduled_home_tracks_residents_and_unavailable_sensors(hass, freezer):
+    """Aggregate resident sensors, including renamed entities and unavailable sources."""
+    freezer.move_to("2026-01-02T12:00:00+00:00")
+    now = dt_util.utcnow()
+    await setup_family(hass, {CONF_CHILDREN: ["person.child"]})
+    parent = EventCalendar(
+        "calendar.parent_source",
+        [
+            CalendarEvent(
+                start=now - timedelta(hours=1),
+                end=now + timedelta(hours=1),
+                summary="Away",
+                location="Office",
+            )
+        ],
+    )
+    child = EventCalendar("calendar.child_source", [])
+    await hass.data[DATA_COMPONENT].async_add_entities([parent, child])
+    for member in ("parent", "child"):
+        entry = next(
+            item for item in hass.config_entries.async_entries(DOMAIN)
+            if item.data.get(CONF_PERSON) == f"person.{member}"
+        )
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_CALENDARS: [f"calendar.{member}_source"]}
+        )
+    await hass.async_block_till_done()
+    group_sensor = "sensor.family_scheduled_home"
+    assert hass.states.is_state("sensor.parent_scheduled_home", "false")
+    assert hass.states.is_state(group_sensor, "true")
+
+    registry = er.async_get(hass)
+    registry.async_update_entity(
+        "sensor.child_scheduled_home", new_entity_id="sensor.renamed_child_schedule"
+    )
+    await hass.async_block_till_done()
+    child.events = list(parent.events)
+    hass.states.async_set("calendar.child_source", "on", {"message": "changed"})
+    await hass.async_block_till_done()
+    await hass.async_block_till_done()
+    assert hass.states.is_state("sensor.renamed_child_schedule", "false")
+    assert hass.states.is_state(group_sensor, "false")
+
+    child.async_get_events = AsyncMock(side_effect=HomeAssistantError("Calendar failed"))
+    hass.states.async_set("calendar.child_source", "off", {"message": "failed"})
+    await hass.async_block_till_done()
+    await hass.async_block_till_done()
+    assert hass.states.is_state(group_sensor, STATE_UNAVAILABLE)
+    parent.events = []
+    hass.states.async_set("calendar.parent_source", "on", {"message": "changed"})
+    await hass.async_block_till_done()
+    await hass.async_block_till_done()
+    assert hass.states.is_state(group_sensor, "true")
+
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": "switch.parent_resident"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.is_state(group_sensor, STATE_UNAVAILABLE)
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": "switch.child_resident"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.is_state(group_sensor, "false")
+
+    settings = next(
+        entry for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SETTINGS
+    )
+    assert await hass.config_entries.async_reload(settings.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.is_state(group_sensor, "false")
 
 
 async def test_linked_member_empty_calendar_and_renamed_obligations(hass):

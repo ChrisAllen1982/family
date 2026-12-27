@@ -53,6 +53,21 @@ When at least one calendar is selected, `group.<person>_calendars` contains
 the selected calendar entities and appears under that person's device. It is
 removed when the selection is cleared.
 
+Each resident has a `sensor.<name>_scheduled_home` sensor. It is `true` when
+there are no active events across their selected calendars and obligations
+calendar, or when at least one active event has no location (including a blank
+location). Otherwise it is `false`, and its `events` attribute lists the active
+events with their source calendar. The sensor is removed while the person is
+not a resident. With no selected calendars it is `true`. If a calendar cannot
+be queried, the sensor is unavailable rather than assuming the person is home.
+It updates on calendar changes and event boundaries, and refreshes at least
+every five minutes.
+
+`sensor.family_scheduled_home` is `true` if any resident is scheduled home,
+and `false` if none are (including when there are no residents). If no resident
+is known to be scheduled home and any resident's sensor is unavailable, the
+family sensor is unavailable.
+
 Use `family.get_member_events` to query a member's configured calendars. Provide
 the person's entity ID, `start`, `include_obligations`, and exactly one of
 `end` or `duration`. Times without a timezone use the Home Assistant local
