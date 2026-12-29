@@ -59,6 +59,7 @@ async def test_family_member_has_obligations_calendar_entity(hass):
     calendar_entity = hass.states.get("calendar.chris_obligations")
     assert calendar_entity is not None
     assert calendar_entity.name == "Chris obligations"
+    assert calendar_entity.attributes[CONF_PERSON] == "person.chris"
 
 
 async def test_remove_stale_obligation_calendar_on_setup(hass):

@@ -127,6 +127,7 @@ class FamilyObligationsCalendar(CalendarEntity):
         )
         self._attr_name = f"{name} obligations"
         self._attr_unique_id = f"{UNIQUE_ID_PREFIX}{member}"
+        self._attr_extra_state_attributes = {CONF_PERSON: member}
         self._attr_device_info = member_device_info(hass, member)
         self.entity_id = f"calendar.{suffix}_obligations"
 
