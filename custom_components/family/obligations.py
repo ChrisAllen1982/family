@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
+from uuid import uuid4
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -36,6 +38,15 @@ class TimedObligation:
     end: datetime
     summary: str
     obligation_type: ObligationType = "hard"
+    additional_data: dict[str, Any] = field(default_factory=dict)
+    uid: str = field(default_factory=lambda: str(uuid4()))
+
+
+def obligation_uid(member: str, day: date, obligation: Any) -> str:
+    """Return the calendar event UID for an obligation."""
+    if isinstance(obligation, TimedObligation):
+        return obligation.uid
+    return f"{member}:{day.isoformat()}:{str(obligation)}"
 
 
 def obligation_interval(
@@ -78,6 +89,7 @@ class ObligationsCalendar:
         end: datetime,
         obligation: str,
         obligation_type: ObligationType = "hard",
+        additional_data: dict[str, Any] | None = None,
     ) -> None:
         """Add a timed obligation, indexed by its local start date."""
         if obligation_type not in ("hard", "soft"):
@@ -86,7 +98,12 @@ class ObligationsCalendar:
         end = dt_util.as_local(end)
         if dt_util.as_utc(end) <= dt_util.as_utc(start):
             raise ValueError("The end time must be after the start time")
-        self.add(start.date(), TimedObligation(start, end, obligation, obligation_type))
+        self.add(
+            start.date(),
+            TimedObligation(
+                start, end, obligation, obligation_type, deepcopy(additional_data or {})
+            ),
+        )
 
     def clear(
         self,

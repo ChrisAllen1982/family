@@ -129,6 +129,13 @@ clear_obligations:
       selector:
         text:
 
+get_obligation:
+  fields:
+    uid:
+      required: true
+      selector:
+        text:
+
 add_obligation:
   fields:
     entity_id:
@@ -155,3 +162,6 @@ add_obligation:
           options:
             - hard
             - soft
+    additional_data:
+      selector:
+        object:

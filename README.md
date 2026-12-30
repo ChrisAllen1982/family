@@ -254,7 +254,46 @@ Use `family.add_obligation` to add an obligation and
 
 Times without a timezone use the Home Assistant local timezone. The end must be
 after the start. `obligation_type` can be `hard` or `soft` and defaults to
-`hard` when omitted. Each member with a configured calendar also has
+`hard` when omitted. Optional `additional_data` is a mapping of details to
+preserve unchanged; for example, a travel obligation can use:
+
+```yaml
+- action: family.add_obligation
+  data:
+    entity_id: person.chris
+    start: "2026-12-18 09:00:00"
+    end: "2026-12-18 10:00:00"
+    obligation: Travel to work
+    additional_data:
+      type: travel
+      origin: Home
+      stops:
+        - School
+      destination: Work
+```
+
+The obligations calendar's `uid` state attribute identifies its selected
+current or next event. Use it with `family.get_obligation` to retrieve the
+person, times, summary, hard/soft type and `additional_data`:
+
+```yaml
+- action: family.get_obligation
+  data:
+    uid: "{{ state_attr('calendar.chris_obligations', 'uid') }}"
+  response_variable: obligation_details
+```
+
+For a calendar state-change trigger, use `trigger.to_state.attributes.uid` to
+capture the selected event at that transition. The calendar state does not
+necessarily change for every overlapping event. For a calendar event trigger,
+use `trigger.calendar_event.uid` to look up that specific event, including when
+events overlap. `calendar.get_events` does not include the UID.
+An unknown or cleared UID
+raises an error. UIDs and obligation data exist only while the obligation is
+in memory. Legacy all-day entries with identical member, date and text have
+ambiguous UIDs and cannot be looked up individually.
+
+Each member with a configured calendar also has
 `sensor.<name>_next_hard_obligation` and `sensor.<name>_next_obligation`
 timestamp sensors. The first shows the start of the earliest ongoing or upcoming
 hard obligation; the second includes both hard and soft obligations. Each is

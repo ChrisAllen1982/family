@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
+from copy import deepcopy
 from datetime import date, datetime
 import logging
 from typing import Any
@@ -40,6 +41,7 @@ from .obligations import (
     TimedObligation,
     configured_obligation_members,
     obligation_interval,
+    obligation_uid,
 )
 
 LOOKUP_SCHEMA = vol.Schema({vol.Required(ATTR_ENTITY_ID): cv.entity_domain("person")})
@@ -76,10 +78,13 @@ OBLIGATION_SCHEMA = vol.All(
             vol.Required("end"): _datetime_value,
             vol.Required("obligation"): str,
             vol.Optional("obligation_type", default="hard"): vol.In(("hard", "soft")),
+            vol.Optional("additional_data", default=dict): dict,
         }
     ),
     _valid_interval,
 )
+
+GET_OBLIGATION_SCHEMA = vol.Schema({vol.Required("uid"): cv.string})
 
 CLEAR_OBLIGATIONS_SCHEMA = vol.Schema(
     {
@@ -403,6 +408,45 @@ def async_setup_services(hass: HomeAssistant) -> None:
     )
 
     @callback
+    def get_obligation(call: ServiceCall) -> ServiceResponse:
+        """Look up an obligation by its calendar event UID."""
+        uid = call.data["uid"]
+        matches = [
+            (member, day, obligation)
+            for member, calendar in hass.data[DOMAIN][DATA_OBLIGATIONS].items()
+            for day, obligations in calendar.get().items()
+            for obligation in obligations
+            if obligation_uid(member, day, obligation) == uid
+        ]
+        if not matches:
+            raise ServiceValidationError(f"Obligation UID not found: {uid}")
+        if len(matches) != 1:
+            raise ServiceValidationError(f"Obligation UID is ambiguous: {uid}")
+        member, day, obligation = matches[0]
+        start, end = obligation_interval(day, obligation)
+        return {
+            "uid": uid,
+            "entity_id": member,
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "summary": (
+                obligation.summary
+                if isinstance(obligation, TimedObligation)
+                else str(obligation)
+            ),
+            "obligation_type": (
+                obligation.obligation_type
+                if isinstance(obligation, TimedObligation)
+                else "hard"
+            ),
+            "additional_data": (
+                deepcopy(obligation.additional_data)
+                if isinstance(obligation, TimedObligation)
+                else {}
+            ),
+        }
+
+    @callback
     def clear_obligations(call: ServiceCall) -> ServiceResponse:
         """Clear one member's obligations over an inclusive date range."""
         entity_id = call.data[ATTR_ENTITY_ID]
@@ -443,10 +487,18 @@ def async_setup_services(hass: HomeAssistant) -> None:
             call.data["end"],
             call.data["obligation"],
             call.data["obligation_type"],
+            call.data["additional_data"],
         )
         async_dispatcher_send(hass, SIGNAL_OBLIGATIONS_UPDATED)
         return {"added": True}
 
+    hass.services.async_register(
+        DOMAIN,
+        "get_obligation",
+        get_obligation,
+        schema=GET_OBLIGATION_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
     hass.services.async_register(
         DOMAIN,
         "clear_obligations",

@@ -15,10 +15,13 @@ from custom_components.family.const import (
     CONF_PERSON,
     CONF_PETS,
     CONF_TOGETHER_DISTANCE,
+    DATA_OBLIGATIONS,
     DOMAIN,
     ENTRY_TYPE_SETTINGS,
 )
 from custom_components.family.services import OBLIGATION_SCHEMA
+from homeassistant.components.calendar import DATA_COMPONENT as CALENDAR_COMPONENT
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er, selector
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -170,6 +173,129 @@ async def test_timed_obligation_action_and_calendar_overlap(hass):
     assert await events(
         "2099-01-02 00:00:00-08:00", "2099-01-02 00:30:00-08:00"
     ) == []
+
+
+async def test_obligation_uid_lookup_and_calendar_state(hass, freezer):
+    """Look up distinct obligations and preserve their optional structured data."""
+    now = datetime(2026, 12, 18, 12, tzinfo=UTC)
+    freezer.move_to(now)
+    hass.states.async_set("person.chris", "home")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Chris",
+        data={CONF_PERSON: "person.chris"},
+        options={CONF_CALENDARS: ["calendar.chris"]},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    data = {
+        "entity_id": "person.chris",
+        "start": (now + timedelta(minutes=5)).isoformat(),
+        "end": (now + timedelta(hours=1)).isoformat(),
+        "obligation": "Travel",
+        "obligation_type": "soft",
+        "additional_data": {
+            "type": "travel",
+            "origin": {"name": "Home", "coordinates": [1, 2]},
+            "stops": ["School", "Station"],
+            "destination": "Work",
+        },
+    }
+    for _ in range(2):
+        await hass.services.async_call(
+            DOMAIN, "add_obligation", data, blocking=True, return_response=True
+        )
+    await hass.async_block_till_done()
+    stored = hass.data[DOMAIN][DATA_OBLIGATIONS]["person.chris"].get()[now.date()]
+    first_uid, second_uid = (item.uid for item in stored)
+    assert first_uid != second_uid
+    assert hass.states.get("calendar.chris_obligations").attributes["uid"] == first_uid
+
+    calendar = hass.data[CALENDAR_COMPONENT].get_entity("calendar.chris_obligations")
+    events = await calendar.async_get_events(hass, now, now + timedelta(hours=2))
+    assert [event.as_dict()["uid"] for event in events] == [first_uid, second_uid]
+
+    freezer.move_to(now + timedelta(minutes=5))
+    async_fire_time_changed(hass, now + timedelta(minutes=5))
+    await hass.async_block_till_done()
+    state = hass.states.get("calendar.chris_obligations")
+    assert state.state == "on"
+    assert state.attributes["uid"] == first_uid
+
+    async def lookup(uid):
+        return await hass.services.async_call(
+            DOMAIN,
+            "get_obligation",
+            {"uid": uid},
+            blocking=True,
+            return_response=True,
+        )
+
+    details = await lookup(first_uid)
+    assert details == {
+        "uid": first_uid,
+        "entity_id": "person.chris",
+        "start": stored[0].start.isoformat(),
+        "end": stored[0].end.isoformat(),
+        "summary": "Travel",
+        "obligation_type": "soft",
+        "additional_data": data["additional_data"],
+    }
+    details["additional_data"]["stops"].append("Modified")
+    assert (await lookup(second_uid))["additional_data"] == data["additional_data"]
+    assert (await lookup(first_uid))["additional_data"] == data["additional_data"]
+    with pytest.raises(ServiceValidationError, match="not found"):
+        await lookup("unknown")
+
+    await hass.services.async_call(
+        DOMAIN,
+        "clear_obligations",
+        {
+            "entity_id": "person.chris",
+            "start_date": now.date().isoformat(),
+            "end_date": now.date().isoformat(),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("calendar.chris_obligations").attributes["uid"] is None
+    with pytest.raises(ServiceValidationError, match="not found"):
+        await lookup(first_uid)
+
+    legacy = hass.data[DOMAIN][DATA_OBLIGATIONS]["person.chris"]
+    legacy.add(now.date(), "Legacy")
+    legacy_uid = f"person.chris:{now.date().isoformat()}:Legacy"
+    assert (await lookup(legacy_uid))["additional_data"] == {}
+    legacy.add(now.date(), "Legacy")
+    with pytest.raises(ServiceValidationError, match="ambiguous"):
+        await lookup(legacy_uid)
+
+
+def test_obligation_additional_data_validation():
+    """Only accept a mapping for optional additional data."""
+    data = {
+        "entity_id": "person.chris",
+        "start": "2099-01-01 09:00:00",
+        "end": "2099-01-01 10:00:00",
+        "obligation": "Test",
+    }
+    assert OBLIGATION_SCHEMA(data)["additional_data"] == {}
+    with pytest.raises(vol.Invalid):
+        OBLIGATION_SCHEMA({**data, "additional_data": ["not", "a", "mapping"]})
+
+
+def test_obligation_additional_data_is_copied():
+    """Later changes to the caller's data do not change the stored obligation."""
+    calendar = ObligationsCalendar()
+    data = {"stops": [{"name": "School"}]}
+    start = datetime(2099, 1, 1, 9, tzinfo=UTC)
+    calendar.add_obligation(start, start + timedelta(hours=1), "Travel", "hard", data)
+    data["stops"][0]["name"] = "Station"
+    obligation = next(iter(calendar.get().values()))[0]
+    assert obligation.additional_data == {"stops": [{"name": "School"}]}
 
 
 def test_naive_obligation_times_use_local_timezone():

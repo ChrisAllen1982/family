@@ -103,6 +103,16 @@
         }
       }
     },
+    "get_obligation": {
+      "name": "Get obligation",
+      "description": "Get an obligation's details by its calendar UID.",
+      "fields": {
+        "uid": {
+          "name": "UID",
+          "description": "The obligation calendar event UID."
+        }
+      }
+    },
     "add_obligation": {
       "name": "Add obligation",
       "description": "Add a timed obligation for a family member.",
@@ -126,6 +136,10 @@
         "obligation_type": {
           "name": "Obligation type",
           "description": "Hard or soft; defaults to hard."
+        },
+        "additional_data": {
+          "name": "Additional data",
+          "description": "Optional structured details to return when looking up the obligation."
         }
       }
     },

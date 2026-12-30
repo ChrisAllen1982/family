@@ -27,6 +27,7 @@ from .obligations import (
     TimedObligation,
     configured_obligation_members,
     obligation_interval,
+    obligation_uid,
 )
 
 UNIQUE_ID_PREFIX = "obligations:"
@@ -127,7 +128,6 @@ class FamilyObligationsCalendar(CalendarEntity):
         )
         self._attr_name = f"{name} obligations"
         self._attr_unique_id = f"{UNIQUE_ID_PREFIX}{member}"
-        self._attr_extra_state_attributes = {CONF_PERSON: member}
         self._attr_device_info = member_device_info(hass, member)
         self.entity_id = f"calendar.{suffix}_obligations"
 
@@ -162,14 +162,20 @@ class FamilyObligationsCalendar(CalendarEntity):
                 start=start,
                 end=end,
                 summary=obligation.summary,
-                uid=f"{self._member}:{obligation.start.isoformat()}:{obligation.summary}",
+                uid=obligation_uid(self._member, day, obligation),
             )
         return CalendarEvent(
             start=start,
             end=end,
             summary=str(obligation),
-            uid=f"{self._member}:{day.isoformat()}:{str(obligation)}",
+            uid=obligation_uid(self._member, day, obligation),
         )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the selected obligation's UID for lookups."""
+        event = self.event
+        return {CONF_PERSON: self._member, "uid": event.uid if event else None}
 
     @property
     def event(self) -> CalendarEvent | None:
